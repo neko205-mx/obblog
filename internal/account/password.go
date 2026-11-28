@@ -12,10 +12,12 @@ import (
 )
 
 const iterations = 600000
+const minPasswordBytes = 8
+const maxPasswordBytes = 1024
 
 func Hash(password string) (string, error) {
-	if len(password) < 12 || len(password) > 1024 {
-		return "", errors.New("密码需为 12 至 1024 字节")
+	if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
+		return "", errors.New("密码需为 8 至 1024 字节")
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
@@ -48,7 +50,7 @@ func decode(encoded string) (int, []byte, []byte, error) {
 func Valid(encoded string) bool { _, _, _, err := decode(encoded); return err == nil }
 func Verify(encoded, password string) bool {
 	n, salt, want, err := decode(encoded)
-	if err != nil || len(password) > 1024 {
+	if err != nil || len(password) > maxPasswordBytes {
 		return false
 	}
 	got, err := pbkdf2.Key(sha256.New, password, salt, n, 32)

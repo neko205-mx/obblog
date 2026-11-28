@@ -17,6 +17,12 @@ func TestPasswordHash(t *testing.T) {
 	if _, err := Hash("short"); err == nil {
 		t.Fatal("short password accepted")
 	}
+	if _, err := Hash("1234567"); err == nil {
+		t.Fatal("7-byte password accepted")
+	}
+	if _, err := Hash("12345678"); err != nil {
+		t.Fatalf("8-byte password rejected: %v", err)
+	}
 	for _, encoded := range []string{"plaintext", "pbkdf2-sha256$99999999999$a$b", "pbkdf2-sha256$600000$a$b"} {
 		if Valid(encoded) || Verify(encoded, "x") {
 			t.Fatal("invalid encoding accepted")

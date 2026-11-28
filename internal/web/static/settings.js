@@ -56,7 +56,7 @@ $("settings-form").onsubmit = async (event) => {
   const password = $("new-password").value;
   const confirmation = $("confirm-password").value;
   const length = new TextEncoder().encode(password).length;
-  if (password && (length < 12 || length > 1024)) { error("密码需要 12 至 1024 字节"); $("new-password").focus(); return; }
+  if (password && (length < 8 || length > 1024)) { error("密码需要 8 至 1024 字节"); $("new-password").focus(); return; }
   if (password !== confirmation) { error("两次密码输入不一致"); $("confirm-password").focus(); return; }
   const input = { mode: mode(), vault: $("vault-path").value.trim(), repository: $("repository-url").value.trim(), branch: $("repository-branch").value.trim(), username: $("git-username").value.trim(), token: $("git-token").value.trim(), clearToken: $("clear-token").checked, password, confirmation };
   if (input.mode === "clone" && !input.token && context.tokenConfigured && !input.clearToken) { error("更换仓库请重新填写 Token，公开仓库请勾选清除已保存 Token"); $("git-token").focus(); return; }

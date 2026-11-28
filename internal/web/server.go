@@ -65,8 +65,8 @@ func NewWithOptions(dir string, options Options) (*App, error) {
 	if options.PasswordHash != "" && !account.Valid(options.PasswordHash) {
 		return nil, errors.New("无效的持久密码摘要")
 	}
-	if options.PasswordHash == "" && len(options.Password) < 12 {
-		return nil, errors.New("后台密码至少需要 12 个字节，请设置 OBBLOG_ADMIN_PASSWORD")
+	if options.PasswordHash == "" && len(options.Password) < 8 {
+		return nil, errors.New("后台密码至少需要 8 个字节，请设置 OBBLOG_ADMIN_PASSWORD")
 	}
 	v, err := vault.Open(dir)
 	if err != nil {

@@ -4,7 +4,7 @@
 
 `/` 展示已发布文章列表，`/posts/<ID>` 展示完整正文；读取独立公开副本。知识库功能在需登录的 `/admin/`，登录页 `/admin/login`。发布通过单篇开关控制，功能默认可用不表示自动公开全部笔记。
 
-默认通过 [Web 安装和设置](installation.md) 配置密码与仓库，至少 12 字节，无默认密码。密码以加盐 PBKDF2-SHA256 摘要保存，随机会话 token 的 SHA-256 和有效期只保存在内存。Cookie 为 HttpOnly、SameSite=Strict、Path=/admin/，根据 HTTPS 连接或代理的 `X-Forwarded-Proto: https` 自动使用 Secure。会话 12 小时到期，退出/重启或修改设置后失效。显式 `-vault` 仍兼容旧环境变量密码模式。会话过期不会主动跳离有草稿的编辑器。
+默认通过 [Web 安装和设置](installation.md) 配置密码与仓库，至少 8 字节，无默认密码。密码以加盐 PBKDF2-SHA256 摘要保存，随机会话 token 的 SHA-256 和有效期只保存在内存。Cookie 为 HttpOnly、SameSite=Strict、Path=/admin/，根据 HTTPS 连接或代理的 `X-Forwarded-Proto: https` 自动使用 Secure。会话 12 小时到期，退出/重启或修改设置后失效。显式 `-vault` 仍兼容旧环境变量密码模式。会话过期不会主动跳离有草稿的编辑器。
 
 ## API
 

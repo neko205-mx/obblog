@@ -25,7 +25,7 @@ function step(number) {
 function accountValid() {
   const password = $("setup-password").value;
   const length = new TextEncoder().encode(password).length;
-  if (length < 12 || length > 1024) { error("后台密码至少需要 12 字节，最长 1024 字节。"); return false; }
+  if (length < 8 || length > 1024) { error("后台密码至少需要 8 字节，最长 1024 字节。"); return false; }
   if (password !== $("setup-confirmation").value) { error("两次密码输入不一致。"); return false; }
   return true;
 }

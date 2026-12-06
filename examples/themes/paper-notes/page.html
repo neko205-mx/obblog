@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head><title>{{.Page.Title}} · {{.Site.Title}}</title>{{template "paper-head" .}}</head>
+<body id="top" class="paper-notes">
+{{template "paper-header" .}}
+<main id="content" class="paper-wrap"><div class="paper-card">
+  <header class="paper-title"><h1>{{.Page.Title}}</h1></header>
+  {{template "paper-content" .}}
+</div></main>
+{{template "paper-footer" .}}
+</body>
+</html>

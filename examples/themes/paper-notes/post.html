@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head><title>{{.Post.Title}} · {{.Site.Title}}</title><meta name="description" content="{{.Post.Excerpt}}">{{template "paper-head" .}}</head>
+<body id="top" class="paper-notes">
+{{template "paper-header" .}}
+<main id="content" class="paper-wrap">
+  <div class="paper-card">
+    <header class="paper-title"{{with .Post.TitleID}} id="{{.}}"{{end}}>
+      <h1>{{.Post.Title}}</h1>{{template "paper-post-meta" .Post}}
+      {{if or .Site.Author .Post.ShowUpdated}}<div class="paper-meta">{{with .Site.Author}}<span>{{.}}</span>{{end}}{{if .Post.ShowUpdated}}<span>更新于 <time datetime="{{isoDate .Post.UpdatedAt}}">{{date .Post.UpdatedAt}}</time></span>{{end}}</div>{{end}}
+    </header>
+    {{template "paper-content" .}}
+    {{with .Post.Tags}}<div class="paper-meta paper-tags">{{range .}}<a href="{{.URL}}">#{{.Name}}</a>{{end}}</div>{{end}}
+  </div>
+</main>
+{{template "paper-footer" .}}
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head><title>归档 · {{.Site.Title}}</title>{{template "paper-head" .}}</head>
+<body id="top" class="paper-notes">
+{{template "paper-header" .}}
+<main id="content" class="paper-wrap paper-feed">
+  {{with .Archive}}<section class="paper-card">
+    <h1>{{.Title}}</h1>
+    <p class="paper-meta">{{.Stats.Posts}} 篇文章 · {{.Stats.Categories}} 个分类 · {{.Stats.Tags}} 个标签</p>
+    <h2 id="categories">分类</h2>{{template "paper-terms" .Categories}}
+    <h2 id="tags">标签</h2>{{template "paper-terms" .Tags}}
+  </section>
+  <section class="paper-card paper-archive">
+    {{if or .Tag .Category .Query}}<p class="paper-meta">匹配 {{.Matches}} 篇 <a href="/archives">清除筛选</a></p>{{end}}
+    {{range .Years}}<details{{if .Open}} open{{end}}><summary>{{.Year}} <small>{{len .Posts}} 篇</small></summary>
+      <ul role="list">{{range .Posts}}<li><time datetime="{{isoDate .PublishedAt}}">{{.DateShort}}</time><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul>
+    </details>{{else}}<p>没有匹配的文章</p>{{end}}
+  </section>{{end}}
+</main>
+{{template "paper-footer" .}}
+</body>
+</html>

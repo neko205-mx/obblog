@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head><title>{{.Site.Title}}</title>{{with .Site.Description}}<meta name="description" content="{{.}}">{{end}}{{template "paper-head" .}}</head>
+<body id="top" class="paper-notes">
+{{template "paper-header" .}}
+<main id="content" class="paper-wrap paper-feed" aria-label="最新文章">
+  {{range .Posts}}<article class="paper-card paper-entry">
+    <h2><a href="{{.URL}}">{{.Title}}</a></h2>
+    {{with .Excerpt}}<p>{{.}}</p>{{end}}
+    {{template "paper-post-meta" .}}
+  </article>{{else}}<div class="paper-card">暂无已发布文章</div>{{end}}
+</main>
+{{template "paper-footer" .}}
+</body>
+</html>

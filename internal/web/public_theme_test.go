@@ -106,3 +106,46 @@ func TestPublicThemeLifecycle(t *testing.T) {
 		t.Fatal("missing fallback status")
 	}
 }
+
+func TestPaperNotesTheme(t *testing.T) {
+	a, _, data := publishFixture(t)
+	h := testHandler(t, a)
+	post := publishForTest(t, a, "first.md", nil)
+	if w := editRequest(h, "POST", pagesAPI, map[string]string{"slug": "about", "title": "About", "source": "## About\n\nPage body"}); w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	const id = "paper-notes"
+	const css = "/theme-assets/paper-notes/style.css"
+	if err := os.CopyFS(filepath.Join(data, "themes", id), os.DirFS("../../examples/themes/"+id)); err != nil {
+		t.Fatal(err)
+	}
+	routes := map[string]string{"/": "paper-entry", post.URL: "Complete article body", "/pages/about": "Page body", "/archives": "paper-archive"}
+	for route, content := range routes {
+		w := editRequest(h, "GET", "/admin/theme-preview/"+id+"?"+url.Values{"path": {route}}.Encode(), nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), css) || !strings.Contains(w.Body.String(), content) {
+			t.Fatalf("preview %s: %d %s", route, w.Code, w.Body.String())
+		}
+	}
+	if strings.Contains(publicGet(a, "/").Body.String(), css) {
+		t.Fatal("preview activated theme")
+	}
+	api := "/admin/api/themes"
+	if w := editRequest(h, "POST", api, map[string]string{"id": id}); w.Code != 200 || !strings.Contains(w.Body.String(), `"effective":"paper-notes"`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for route, content := range routes {
+		w := publicGet(a, route)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), css) || !strings.Contains(w.Body.String(), content) {
+			t.Fatalf("public %s: %d %s", route, w.Code, w.Body.String())
+		}
+	}
+	if w := publicGet(a, css); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
+		t.Fatal("missing theme stylesheet", w.Code)
+	}
+	if w := editRequest(h, "POST", api, map[string]string{"id": "default"}); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if strings.Contains(publicGet(a, "/").Body.String(), css) {
+		t.Fatal("switching back did not restore default theme")
+	}
+}

@@ -1,0 +1,37 @@
+{{define "paper-head"}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/blog.css">
+<link rel="stylesheet" href="{{asset "style.css"}}">
+{{end}}
+{{define "paper-header"}}
+<a class="paper-skip" href="#content">跳到正文</a>
+<header class="paper-header"><div class="paper-wrap paper-bar">
+  <a class="paper-brand" href="/">{{.Site.Title}}</a>
+  <nav aria-label="站点导航">
+    <a href="/"{{if not (or .Post .Page .Archive)}} aria-current="page"{{end}}>首页</a>
+    <a href="{{.Site.ArchiveURL}}"{{if .Archive}} aria-current="page"{{end}}>归档</a>
+    <a href="{{.Site.ArchiveURL}}#categories">分类</a>
+    <a href="{{.Site.ArchiveURL}}#tags">标签</a>
+    {{range .Site.Navigation}}<a href="{{.URL}}"{{if $.Page}}{{if eq $.Page.URL .URL}} aria-current="page"{{end}}{{end}}>{{.Title}}</a>{{end}}
+  </nav>
+</div></header>
+{{end}}
+{{define "paper-footer"}}
+<footer class="paper-wrap paper-footer"><span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span><a href="#top">返回顶部 ↑</a></footer>
+{{end}}
+{{define "paper-content"}}
+<div class="paper-reading">
+  <article class="article-body">{{.Content}}</article>
+  {{with .Headings}}<aside class="paper-outline" aria-label="文章目录"><details open><summary>目录</summary><ul>
+    {{range .}}<li class="paper-level-{{.Level}}"><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}
+  </ul></details></aside>{{end}}
+</div>
+{{end}}
+{{define "paper-post-meta"}}
+<div class="paper-meta"><time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{range .Categories}}<a href="{{.URL}}">{{.Name}}</a>{{end}}</div>
+{{end}}
+{{define "paper-terms"}}
+<ul class="paper-terms" role="list">{{range .}}<li><a href="{{.URL}}"{{if .Selected}} aria-current="true"{{end}}>{{.Name}} <small>{{.Count}}</small></a></li>{{else}}<li>暂无</li>{{end}}</ul>
+{{end}}

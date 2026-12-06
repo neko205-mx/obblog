@@ -21,6 +21,11 @@ podman cp examples/themes/plain-journal obblog:/data/themes/
 
 无法解析或加载的主题不能启用。如果当前主题被移除或变得无效，公开站点回退到内置默认主题。自制主题调试时，分别检查首页、文章、独立页面以及浅色和深色模式。
 
+## 示例主题
+
+- [Plain Journal](<../examples/themes/plain-journal/theme.json>)：文字博客，附独立页面模板。
+- [纸页 · Paper Notes](<../examples/themes/paper-notes/theme.json>)：卡片式首页，包含文章、归档和独立页。把 `examples/themes/paper-notes` 复制到 `themes/`，再从「外观」预览或启用。
+
 ## 主题目录
 
 [Plain Journal](<../examples/themes/plain-journal/theme.json>) 是一套可直接改写的示例。目录名是主题 ID，例如 `plain-journal`。编写自己的主题时请用不同的 ID；可使用小写字母、数字和连字符，以字母或数字开头，不能使用保留 ID `default`。

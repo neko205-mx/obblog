@@ -77,6 +77,7 @@ func recoveryHandler(a *App) http.Handler {
 	mux.HandleFunc("POST /admin/api/logout", a.logout)
 	a.themeRoutes(mux)
 	a.settingsRoutes(mux)
+	a.gitLogRoutes(mux)
 	a.publicRoutes(mux)
 	mux.HandleFunc("/admin/", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authenticated(r) {
@@ -361,8 +362,17 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 		fail(w, 400, "切换克隆仓库时请明确重新填写 Token，公开库请勾选清除 Token")
 		return
 	}
-	name, cleanup, err := rt.prepareVault(r.Context(), input, credentials)
+	var gitDetail string
+	ctx := gitsync.WithDiagnostics(r.Context(), collectGitDiagnostic(&gitDetail))
+	name, cleanup, err := rt.prepareVault(ctx, input, credentials)
 	if err != nil {
+		if gitDetail != "" {
+			saveGitLog(rt.dir, "克隆知识库", gitDetail)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			respond(w, map[string]string{"error": err.Error(), "gitLog": gitDetail})
+			return
+		}
 		fail(w, 400, err.Error())
 		return
 	}

@@ -120,6 +120,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/login", a.login)
 	a.themeRoutes(mux)
 	a.settingsRoutes(mux)
+	a.gitLogRoutes(mux)
 	private.HandleFunc("POST /api/logout", a.logout)
 	private.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"managed": false, "canInstallUpdate": a.updateInstallEnabled()})

@@ -126,6 +126,6 @@ func (a *App) gate(next http.Handler) http.Handler {
 			a.opMu.Lock()
 			defer a.opMu.Unlock()
 		}
-		next.ServeHTTP(w, r)
+		a.observeGit(w, r, next)
 	})
 }

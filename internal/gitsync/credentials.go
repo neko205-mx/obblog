@@ -17,7 +17,13 @@ type Credentials struct {
 }
 
 func (c Credentials) environment() []string {
-	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=10")
+	base := []string{}
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_TRACE") && !strings.HasPrefix(entry, "GIT_CURL_VERBOSE=") {
+			base = append(base, entry)
+		}
+	}
+	env := append(base, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=10")
 	if c.Token != "" {
 		user := c.Username
 		if user == "" {
@@ -55,7 +61,14 @@ func Clone(ctx context.Context, remote, branch, destination string, credentials 
 	defer cancel()
 	if branch != "" {
 		cmd := exec.CommandContext(ctx, "git", "check-ref-format", "--branch", branch)
-		if strings.HasPrefix(branch, "-") || cmd.Run() != nil {
+		var stderr diagnosticBuffer
+		cmd.Stderr = &stderr
+		cmd.Env = credentials.environment()
+		if strings.HasPrefix(branch, "-") {
+			return errors.New("无效的 Git 分支名称")
+		}
+		if err := cmd.Run(); err != nil {
+			credentials.reportFailure(ctx, "check-ref-format", err, stderr)
 			return errors.New("无效的 Git 分支名称")
 		}
 	}
@@ -67,7 +80,10 @@ func Clone(ctx context.Context, remote, branch, destination string, credentials 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = credentials.environment()
 	cmd.WaitDelay = time.Second
+	var stderr diagnosticBuffer
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		credentials.reportFailure(ctx, "clone", err, stderr)
 		return errors.New("克隆失败：请检查仓库地址、分支、网络及 Token 权限（私有库需 Contents 权限）")
 	}
 	return nil

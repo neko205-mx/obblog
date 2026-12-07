@@ -107,8 +107,18 @@ func (s *Service) run(ctx context.Context, args ...string) (string, error) {
 		literal = "0"
 	}
 	cmd.Env = append(s.credentials.environment(), "GIT_LITERAL_PATHSPECS="+literal)
-	// Never return Git's stderr: remotes may contain credentials or private paths.
+	var stderr diagnosticBuffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if err != nil {
+		command := args
+		for len(command) >= 2 && command[0] == "-c" {
+			command = command[2:]
+		}
+		if len(command) > 0 {
+			s.credentials.reportFailure(ctx, command[0], err, stderr)
+		}
+	}
 	return strings.TrimSpace(string(out)), err
 }
 

@@ -183,3 +183,9 @@ code, pre { font-family: var(--mono); }
   .page-editor.preview-only .page-editor-columns { grid-template-rows: minmax(0, 1fr); }
   .page-source-pane { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+.git-logs ul { padding: 0; list-style: none; }
+.git-logs li { border-top: 1px solid var(--border); padding-block: 8px; }
+.git-logs summary { cursor: pointer; overflow-wrap: anywhere; }
+.git-logs time { color: var(--muted); }
+.git-logs pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--raised); border-radius: 6px; }

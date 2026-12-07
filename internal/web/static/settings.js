@@ -452,6 +452,45 @@ function renderGit() {
   $("git-push").disabled = gitBusy || !gitStatus?.canPush;
 }
 
+let gitLogsRequest = 0;
+async function loadGitLogs() {
+  const revision = ++gitLogsRequest;
+  const status = $("git-logs-status");
+  const refresh = $("git-logs-refresh");
+  refresh.disabled = true;
+  status.textContent = "读取日志…";
+  try {
+    const { logs } = await request("/admin/api/git/logs");
+    if (revision !== gitLogsRequest) return;
+    const rows = [];
+    for (const log of Array.isArray(logs) ? logs : []) {
+      if (typeof log?.detail !== "string") continue;
+      const row = el("li");
+      const details = el("details");
+      const summary = el("summary", "", typeof log.operation === "string" && log.operation ? log.operation : "Git");
+      const timestamp = new Date(log.time ?? "");
+      if (Number.isFinite(timestamp.getTime())) {
+        const time = el("time", "", " · " + timestamp.toLocaleString("zh-CN"));
+        time.dateTime = timestamp.toISOString();
+        summary.append(time);
+      }
+      const text = el("pre", "", log.detail);
+      text.tabIndex = 0;
+      details.append(summary, text);
+      row.append(details);
+      rows.push(row);
+    }
+    $("git-logs-list").replaceChildren(...rows);
+    $("git-logs-export").hidden = !rows.length;
+    status.textContent = rows.length ? "" : "暂无日志";
+  } catch (error) {
+    if (revision === gitLogsRequest) status.textContent = `日志读取失败：${error.message}`;
+  } finally {
+    if (revision === gitLogsRequest) refresh.disabled = false;
+  }
+}
+$("git-logs-refresh").onclick = loadGitLogs;
+
 async function gitOperation(action = "check") {
   if (gitBusy || publicationBusy || systemBusy || typechoImportBusy) return;
   gitBusy = true;
@@ -468,6 +507,7 @@ async function gitOperation(action = "check") {
   } finally {
     gitBusy = false;
     renderGit();
+    void loadGitLogs();
     if (action !== "check") {
       // A pull may change both available paths and the revision of the active note.
       notesLoaded = false;
@@ -1131,6 +1171,7 @@ function showTab(key) {
   if (key === "appearance" && !themeCatalog) loadBlogThemes();
   pages.showTab(key === "blog");
   if (key === "general") loadPreferences();
+  if (key === "git") void loadGitLogs();
   if (key === "publication") loadPublicationTab();
   if (key === "system" && !context?.problem) loadVersion();
 }

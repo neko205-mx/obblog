@@ -12,7 +12,13 @@
         <div id="credential-fields"><details id="credential-details" open><summary>GitHub 凭据</summary><label for="git-username">用户名（可选）</label><input id="git-username" autocomplete="off"><label for="git-token">Token</label><input id="git-token" type="password" autocomplete="new-password" maxlength="4096" placeholder="公开仓库可留空"><p class="field-hint" id="token-hint">私有库需要读取权限，推送需要写入权限。</p></details></div>
         <div class="setup-actions"><button type="button" class="secondary" id="repository-back">上一步</button><button type="submit" id="finish-setup">完成安装</button></div>
       </section>
-    </form><p class="setup-error" id="setup-error" role="alert"></p><a href="/admin/login" class="setup-login" id="setup-login" hidden>前往后台登录 ↗</a>
+    </form><p class="setup-error" id="setup-error" role="alert"></p>
+    <details id="setup-git-log" class="setup-git-log" hidden>
+      <summary>Git 日志</summary>
+      <pre id="setup-git-log-text" tabindex="0" aria-label="本次操作的 Git 日志"></pre>
+      <button type="button" id="setup-git-log-download" class="secondary">下载日志</button>
+    </details>
+    <a href="/admin/login" class="setup-login" id="setup-login" hidden>前往后台登录 ↗</a>
   </section>
 </main>
 <dialog id="directory-dialog" class="directory-dialog" aria-labelledby="directory-title"><div class="directory-heading"><h2 id="directory-title">选择目录</h2><button type="button" id="directory-close">关闭</button></div><form id="directory-form"><label for="directory-location">路径</label><div class="path-picker"><input id="directory-location" autocomplete="off"><button>打开</button></div></form><div class="directory-toolbar"><button type="button" id="directory-parent">上级目录</button><button type="button" id="directory-select">使用此目录</button></div><div id="directory-list" class="directory-list"></div><p id="directory-error" role="alert"></p></dialog></body></html>

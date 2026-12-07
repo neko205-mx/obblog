@@ -4,11 +4,32 @@ const endpoint = "/install/api";
 
 async function request(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, headers: { "Content-Type": "application/json", ...options.headers } });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data === null) {
+    const failure = new Error(data?.error || `请求失败（${response.status}）`);
+    if (typeof data?.gitLog === "string") failure.gitLog = data.gitLog;
+    throw failure;
+  }
   return data;
 }
-function error(message = "") { $("setup-error").textContent = message; }
+function error(message = "", gitLog = "") {
+  $("setup-error").textContent = message;
+  $("setup-git-log-text").textContent = gitLog;
+  $("setup-git-log").hidden = !gitLog;
+  $("setup-git-log").open = false;
+}
+$("setup-git-log-download").onclick = () => {
+  const detail = $("setup-git-log-text").textContent;
+  if (!detail) return;
+  const url = URL.createObjectURL(new Blob([detail], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "obvault-git-install.txt";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 $("end-test-button").onclick = async () => {
   if (busy) return;
   busy = true; $("end-test-button").disabled = true;
@@ -60,7 +81,7 @@ $("setup-form").onsubmit = async (event) => {
     $("setup-password").value = $("setup-confirmation").value = $("git-token").value = "";
     busy = false;
     location.assign(result.redirect);
-  } catch (e) { error(e.message); }
+  } catch (e) { error(e.message, e.gitLog); }
   finally { busy = false; controls.forEach(([control, disabled]) => { control.disabled = disabled; }); $("finish-setup").textContent = "完成安装"; }
 };
 

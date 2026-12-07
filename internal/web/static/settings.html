@@ -115,6 +115,15 @@
       <dl class="settings-summary"><dt>分支</dt><dd id="git-branch">—</dd><dt>本地提交</dt><dd id="git-head">—</dd><dt>远端提交</dt><dd id="git-remote">—</dd></dl>
       <div class="settings-actions"><button type="button" id="git-check">检查远端状态</button><button type="button" id="git-pull" disabled>手动拉取更新</button><button type="button" id="git-push" disabled>推送本地提交</button></div>
       <p id="git-message" role="status"></p>
+      <details class="settings-section git-logs">
+        <summary>最近 Git 日志</summary>
+        <div class="settings-actions">
+          <button type="button" id="git-logs-refresh">刷新日志</button>
+          <a id="git-logs-export" href="/admin/api/git/logs/export" download hidden>下载日志</a>
+        </div>
+        <p id="git-logs-status" role="status"></p>
+        <ul id="git-logs-list" aria-label="最近 Git 日志"></ul>
+      </details>
     </section>
     <section class="settings-panel" id="settings-publication" role="tabpanel" aria-labelledby="tab-publication" hidden>
       <div class="section-heading"><h2>内容管理</h2><button type="button" id="publication-refresh">更新已发布文章</button></div>

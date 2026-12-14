@@ -9,7 +9,7 @@ import (
 )
 
 func TestPublicThemeLifecycle(t *testing.T) {
-	a, vault, data := publishFixture(t)
+	a, _, data := publishFixture(t)
 	post := publishForTest(t, a, "first.md", nil)
 	h := testHandler(t, a)
 	if w := editRequest(h, "POST", pagesAPI, map[string]string{"slug": "about", "title": "About", "source": "## About\n\nAbout body"}); w.Code != 201 {
@@ -78,11 +78,7 @@ func TestPublicThemeLifecycle(t *testing.T) {
 	if w := editRequest(h, "POST", "/admin/api/blog", meta); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	reopened, err := NewWithOptions(vault, Options{Password: testPassword, DataDir: data})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
+	reopened := reopenRuntime(t, data).app
 	if w := publicGet(reopened, "/"); !strings.Contains(w.Body.String(), css) || !strings.Contains(w.Body.String(), "Updated title") {
 		t.Fatal("theme selection did not persist")
 	}

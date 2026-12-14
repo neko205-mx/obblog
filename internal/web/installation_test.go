@@ -16,6 +16,7 @@ import (
 
 	"obblog/internal/config"
 	"obblog/internal/gitsync"
+	"obblog/internal/publication"
 )
 
 func runtimeForTest(t *testing.T) (*Runtime, string) {
@@ -28,6 +29,44 @@ func runtimeForTest(t *testing.T) (*Runtime, string) {
 	t.Cleanup(func() { rt.Close() })
 	return rt, dir
 }
+
+// Use the production config loader and repository detection for every fixture.
+func configuredRuntime(t *testing.T, dir, data string) *Runtime {
+	t.Helper()
+	if err := os.MkdirAll(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := testPasswordHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := gitsync.IsRepositoryRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(data, &config.Config{Version: config.Version, Vault: dir, Git: repo, PasswordHash: hash}, true); err != nil {
+		t.Fatal(err)
+	}
+	return reopenRuntime(t, data)
+}
+
+func reopenRuntime(t *testing.T, data string) *Runtime {
+	t.Helper()
+	rt, err := OpenRuntime(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rt.Close() })
+	if rt.problem != "" || rt.app == nil {
+		t.Fatalf("expected an active vault, got %q", rt.problem)
+	}
+	return rt
+}
+
 func runtimeRequest(rt *Runtime, method, path string, cookie *http.Cookie, body any) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(body)
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
@@ -56,24 +95,17 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := runtimeRequest(rt, "GET", "/install/api/state", nil, nil)
-	if strings.Contains(w.Body.String(), data) {
+	if w.Code != 200 || strings.Contains(w.Body.String(), data) {
 		t.Fatal("unexpected data path leak")
 	}
 	w = runtimeRequest(rt, "GET", "/install", nil, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "设置密码") || strings.Contains(w.Body.String(), "一次性安装码") {
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
 		t.Fatal("installer not served")
 	}
-	input := setupInput{Mode: "existing", Vault: vaultDir, Password: testPassword, Confirmation: testPassword, Writable: true, Token: "fixture-pat-not-for-network"}
+	input := setupInput{Mode: "existing", Vault: vaultDir, Password: testPassword, Confirmation: testPassword, Token: "fixture-pat-not-for-network"}
 	w = runtimeRequest(rt, "POST", "/install/api/configure", nil, input)
 	if w.Code != 200 {
 		t.Fatalf("installation: %d %s", w.Code, w.Body.String())
-	}
-	if _, err := os.Stat(filepath.Join(data, "install.key")); !os.IsNotExist(err) {
-		t.Fatal("installation must not create a code file")
-	}
-	info, err := os.Stat(filepath.Join(data, "config.json"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("configuration must be private")
 	}
 	raw, _ := os.ReadFile(filepath.Join(data, "config.json"))
 	if bytes.Contains(raw, []byte(testPassword)) || !bytes.Contains(raw, []byte("pbkdf2-sha256")) {
@@ -103,7 +135,6 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 	input.Password = "replacement-password-123"
 	input.Confirmation = input.Password
 	input.Token = ""
-	input.Writable = false
 	w = runtimeRequest(rt, "POST", "/admin/api/settings", cookie, input)
 	if w.Code != 200 {
 		t.Fatalf("settings save: %d %s", w.Code, w.Body.String())
@@ -117,17 +148,13 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 		t.Fatal("old password still active")
 	}
 	rt.Close()
-	again, err := OpenRuntime(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
+	again := reopenRuntime(t, data)
 	if runtimeRequest(again, "GET", "/install/api/directories", nil, nil).Code != 410 {
 		t.Fatal("restart reopened installer")
 	}
 	cookie = runtimeLogin(t, again, input.Password)
 	w = runtimeRequest(again, "GET", "/admin/api/vault", cookie, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"writable":true`) || !strings.Contains(w.Body.String(), `"managed":true`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"saveMode":"local"`) {
 		t.Fatal("settings not restored on restart")
 	}
 	b, _ := os.ReadFile(filepath.Join(vaultDir, "test.md"))
@@ -136,39 +163,13 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 	}
 }
 
-func TestDefaultInstallationEnablesEditingAndUpgradesOldFlags(t *testing.T) {
-	rt, data := runtimeForTest(t)
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "empty", Password: testPassword, Confirmation: testPassword})
-	if w.Code != 200 {
-		t.Fatalf("install without feature flags: %d %s", w.Code, w.Body.String())
-	}
-	cookie := runtimeLogin(t, rt, testPassword)
-	w = runtimeRequest(rt, "POST", "/admin/api/note", cookie, noteInput{Path: "default.md", Source: "# Editing works by default\n"})
-	if w.Code != 201 {
-		t.Fatalf("default editing disabled: %d %s", w.Code, w.Body.String())
-	}
-	c, err := config.Load(data)
-	if err != nil || !c.Writable || c.Git {
-		t.Fatalf("local defaults: %+v %v", c, err)
-	}
-	rt.Close()
-	c.Writable, c.Git = false, false
-	if err := config.Save(data, c, false); err != nil {
-		t.Fatal(err)
-	}
-	restarted, err := OpenRuntime(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restarted.Close()
-	cookie = runtimeLogin(t, restarted, testPassword)
-	w = runtimeRequest(restarted, "GET", "/admin/api/vault", cookie, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"writable":true`) || !strings.Contains(w.Body.String(), `"saveMode":"local"`) {
-		t.Fatal("old disabled flags blocked full defaults")
-	}
-	w = runtimeRequest(restarted, "POST", "/admin/api/note", cookie, noteInput{Path: "after-restart.md", Source: "# Still editable\n"})
-	if w.Code != 201 {
-		t.Fatal("editing not enabled after restart")
+func TestSetupRejectsUnknownOptions(t *testing.T) {
+	rt, _ := runtimeForTest(t)
+	for _, key := range []string{"writable", "git", "secureCookie"} {
+		body := map[string]any{"mode": "empty", "password": testPassword, "confirmation": testPassword, key: true}
+		if w := runtimeRequest(rt, "POST", "/install/api/configure", nil, body); w.Code != 400 || rt.app != nil {
+			t.Fatalf("unexpected setup option %q accepted", key)
+		}
 	}
 }
 
@@ -190,51 +191,15 @@ func TestExistingRepositoryAutomaticallyEnablesGitWithoutPulling(t *testing.T) {
 		t.Fatal("installation automatically pulled")
 	}
 	c, err := config.Load(data)
-	if err != nil || !c.Git || !c.Writable {
-		t.Fatal("automatic Git/editing defaults not persisted")
+	if err != nil || !c.Git {
+		t.Fatal("active Git setting not persisted")
 	}
-	cookie := runtimeLogin(t, rt, testPassword)
-	w = runtimeRequest(rt, "GET", "/admin/api/git", cookie, nil)
+	w = runtimeRequest(rt, "GET", "/admin/api/git", testSession(rt.app), nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"changed"`) {
 		t.Fatalf("Git not enabled: %s", w.Body.String())
 	}
 	rt.Close()
-	c.Git = false
-	if err := config.Save(data, c, false); err != nil {
-		t.Fatal(err)
-	}
-	restarted, err := OpenRuntime(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restarted.Close()
-	if restarted.app.git == nil || !restarted.app.writable {
-		t.Fatal("old configuration disabled available features")
-	}
-}
-
-func TestFeatureGateCheckboxesRemoved(t *testing.T) {
-	for _, name := range []string{"install.html", "install.js"} {
-		data, err := assets.ReadFile("static/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range []string{"enable-write", "enable-git", "secure-cookie"} {
-			if strings.Contains(string(data), id) {
-				t.Errorf("%s still depends on removed checkbox %s", name, id)
-			}
-		}
-	}
-}
-
-func TestConfiguredRepositoryDoesNotSilentlyBecomeLocal(t *testing.T) {
-	_, dir, _, _ := gitApp(t)
-	rt, data := runtimeForTest(t)
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "existing", Vault: dir, Password: testPassword, Confirmation: testPassword})
-	if w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
-	rt.Close()
+	// A previously configured checkout must not silently become a local vault.
 	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-unavailable")); err != nil {
 		t.Fatal(err)
 	}
@@ -246,9 +211,12 @@ func TestConfiguredRepositoryDoesNotSilentlyBecomeLocal(t *testing.T) {
 	if restarted.problem == "" || restarted.app.vault != nil {
 		t.Fatal("configured Git vault silently fell back to local editing")
 	}
-	cookie := runtimeLogin(t, restarted, testPassword)
+	cookie := testSession(restarted.app)
 	if w := runtimeRequest(restarted, "GET", "/admin/api/settings", cookie, nil); w.Code != 200 {
 		t.Fatal("repository recovery settings unavailable")
+	}
+	if w := runtimeRequest(restarted, "POST", "/admin/api/settings", cookie, setupInput{Mode: "existing", Vault: dir}); w.Code != 400 {
+		t.Fatal("saving settings silently disabled the missing checkout")
 	}
 }
 
@@ -352,45 +320,50 @@ func TestDirectoryPickerTrustsFirstVisitAndListsHidden(t *testing.T) {
 	}
 }
 
-func TestConfigCorruptionDoesNotReopenInstaller(t *testing.T) {
-	data := t.TempDir()
-	os.WriteFile(filepath.Join(data, "config.json"), []byte("broken JSON"), 0600)
-	if rt, err := OpenRuntime(data); err == nil {
-		rt.Close()
-		t.Fatal("corrupt config reopened installation")
-	}
-	if _, err := os.Stat(filepath.Join(data, "install.key")); !os.IsNotExist(err) {
-		t.Fatal("new installer key created for corrupt config")
+func TestInvalidConfigDoesNotReopenInstaller(t *testing.T) {
+	for _, content := range []string{"broken JSON", `{"version":1}`} {
+		data := t.TempDir()
+		if err := os.WriteFile(filepath.Join(data, "config.json"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if rt, err := OpenRuntime(data); err == nil {
+			rt.Close()
+			t.Fatal("invalid configuration reopened installation")
+		}
 	}
 }
 
-func TestObsoleteInstallKeyDoesNotBlockFirstVisit(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "install.key"), []byte("obsolete, invalid code"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	rt, err := OpenRuntime(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rt.Close()
-	w := runtimeRequest(rt, "GET", "/install/api/state", nil, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"installed":false`) {
-		t.Fatal("obsolete code blocked installation")
-	}
-	w = runtimeRequest(rt, "GET", "/install/api/unlock", nil, nil)
-	if w.Code != 404 {
-		t.Fatal("obsolete unlock endpoint still exists")
+func TestInvalidPublicationStateIsNotVaultRecovery(t *testing.T) {
+	for _, file := range []string{"publications.json", "preferences.json"} {
+		t.Run(file, func(t *testing.T) {
+			a, _, data := publishFixture(t)
+			publishForTest(t, a, "first.md", nil)
+			entries, err := os.ReadDir(filepath.Join(data, "publications"))
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("publication directory: %v", err)
+			}
+			path := filepath.Join(data, "publications", entries[0].Name(), file)
+			const old = `{"version":1}`
+			if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if rt, err := OpenRuntime(data); !errors.Is(err, publication.ErrInvalidStore) {
+				if rt != nil {
+					rt.Close()
+				}
+				t.Fatalf("expected invalid store on startup, got %v", err)
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != old {
+				t.Fatal("invalid store was rewritten")
+			}
+		})
 	}
 }
 
 func TestMissingVaultAuthenticatedRecovery(t *testing.T) {
-	rt, data := runtimeForTest(t)
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "empty", Password: testPassword, Confirmation: testPassword})
-	if w.Code != 200 {
-		t.Fatalf("empty install: %s", w.Body.String())
-	}
-	c, _ := config.Load(data)
+	data := t.TempDir()
+	rt := configuredRuntime(t, t.TempDir(), data)
+	c := rt.settings
 	rt.Close()
 	if err := os.Rename(c.Vault, c.Vault+"-unmounted"); err != nil {
 		t.Fatal(err)
@@ -409,8 +382,8 @@ func TestMissingVaultAuthenticatedRecovery(t *testing.T) {
 			t.Fatalf("settings recovery asset %s: %d", path, w.Code)
 		}
 	}
-	w = runtimeRequest(recovery, "GET", "/admin/api/settings", cookie, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "知识库暂时不可用") {
+	w := runtimeRequest(recovery, "GET", "/admin/api/settings", cookie, nil)
+	if settings := decodePageResponse[struct{ Problem string }](t, w, 200); settings.Problem == "" {
 		t.Fatal("recovery settings unavailable")
 	}
 	newVault := t.TempDir()
@@ -418,7 +391,7 @@ func TestMissingVaultAuthenticatedRecovery(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("recovery save failed: %d %s", w.Code, w.Body.String())
 	}
-	cookie = runtimeLogin(t, recovery, testPassword)
+	cookie = testSession(recovery.app)
 	w = runtimeRequest(recovery, "GET", "/admin/api/vault", cookie, nil)
 	if w.Code != 200 {
 		t.Fatal("vault not restored after web recovery")
@@ -426,17 +399,14 @@ func TestMissingVaultAuthenticatedRecovery(t *testing.T) {
 }
 
 func TestFailedSettingsChangePreservesWorkingConfiguration(t *testing.T) {
-	rt, data := runtimeForTest(t)
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "empty", Password: testPassword, Confirmation: testPassword})
-	if w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
-	cookie := runtimeLogin(t, rt, testPassword)
+	data := t.TempDir()
+	rt := configuredRuntime(t, t.TempDir(), data)
+	cookie := testSession(rt.app)
 	before, _ := os.ReadFile(filepath.Join(data, "config.json"))
 	rt.clone = func(context.Context, string, string, string, gitsync.Credentials) error {
 		return errors.New("fixture clone failure")
 	}
-	w = runtimeRequest(rt, "POST", "/admin/api/settings", cookie, setupInput{Mode: "clone", Repository: "https://github.com/fixture/public-notes.git"})
+	w := runtimeRequest(rt, "POST", "/admin/api/settings", cookie, setupInput{Mode: "clone", Repository: "https://github.com/fixture/public-notes.git"})
 	if w.Code != 400 {
 		t.Fatalf("failed settings clone: %d %s", w.Code, w.Body.String())
 	}

@@ -41,8 +41,6 @@ type Release struct {
 	BinaryURL string `json:"-"`
 	// BinaryName is the expected asset filename.
 	BinaryName string `json:"binaryName"`
-	// BinarySize lets the caller reject an implausible download.
-	BinarySize int64 `json:"binarySize"`
 }
 
 // Status is what the admin panel displays.
@@ -131,7 +129,6 @@ func (c *Checker) Latest(ctx context.Context) (*Release, error) {
 		Assets      []struct {
 			Name string `json:"name"`
 			URL  string `json:"browser_download_url"`
-			Size int64  `json:"size"`
 		} `json:"assets"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maxMetadata))
@@ -155,7 +152,7 @@ func (c *Checker) Latest(ctx context.Context) (*Release, error) {
 	for _, asset := range payload.Assets {
 		switch asset.Name {
 		case want:
-			release.BinaryURL, release.BinaryName, release.BinarySize = asset.URL, asset.Name, asset.Size
+			release.BinaryURL, release.BinaryName = asset.URL, asset.Name
 		case "SHA256SUMS":
 			release.ChecksumsURL = asset.URL
 		}
@@ -180,7 +177,7 @@ func (c *Checker) Status(ctx context.Context) Status {
 	status.Available = version.Newer(release.Tag, version.Version)
 	if status.Available && (release.BinaryURL == "" || release.ChecksumsURL == "") {
 		status.Available = false
-		status.Error = "该版本缺少 " + AssetName() + " 或校验和文件，无法自动更新"
+		status.Error = "该版本缺少 " + AssetName() + " 或校验和文件，无法安装"
 	}
 	return status
 }

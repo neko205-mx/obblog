@@ -1,8 +1,6 @@
 name: release
 
-# Publishing is tag-driven: pushing v1.2.3 builds the binaries, signs the
-# checksums and attaches everything to a GitHub Release. The in-app updater
-# only ever reads from that release.
+# Stable tags publish Linux binaries and SHA256SUMS.
 on:
   push:
     tags: ["v*"]
@@ -35,9 +33,9 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      # The suite runs once per matrix entry on purpose: a broken arm64 build
-      # is otherwise only discovered by a user, not by CI.
+      # Both matrix entries use the same native runner; only the builds differ.
       - name: Test
+        if: matrix.goarch == 'amd64'
         run: go test ./...
 
       - name: Build
@@ -46,6 +44,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Expected vMAJOR.MINOR.PATCH'; exit 1; }
           CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
             -ldflags "-s -w \
               -X 'obblog/internal/version.Version=${TAG}' \

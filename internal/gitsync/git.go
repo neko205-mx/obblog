@@ -47,10 +47,6 @@ func IsRepositoryRoot(dir string) (bool, error) {
 }
 
 // Callers serialize checkout mutations and exclude readers for the transaction.
-func Open(dir string) (*Service, error) {
-	return OpenWithCredentials(dir, Credentials{})
-}
-
 func OpenWithCredentials(dir string, credentials Credentials) (*Service, error) {
 	s := &Service{dir: dir, credentials: credentials}
 	ctx := context.Background()

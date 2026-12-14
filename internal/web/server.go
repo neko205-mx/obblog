@@ -1,7 +1,6 @@
 package web
 
 import (
-	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,13 +10,12 @@ import (
 	"log"
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strings"
 	"sync"
 	"time"
 
-	"obblog/internal/account"
+	"obblog/internal/config"
 	"obblog/internal/gitsync"
 	"obblog/internal/graph"
 	"obblog/internal/markdown"
@@ -32,8 +30,6 @@ var assets embed.FS
 
 type App struct {
 	vault        *vault.Vault
-	writable     bool
-	managed      bool
 	testMode     bool
 	auth         authentication
 	git          *gitsync.Service
@@ -45,59 +41,34 @@ type App struct {
 	opMu         sync.RWMutex
 }
 
-type Options struct {
-	Writable     bool
-	Password     string
-	SecureCookie bool
-	Git          bool
-	AutoGit      bool
-	PasswordHash string
-	Credentials  gitsync.Credentials
-	Managed      bool
-	DataDir      string
+// Authentication and public copies are independent of a mounted vault so
+// the operator can still sign in and repair a missing checkout.
+func newApp(c *config.Config, data string) *App {
+	return &App{
+		dataDir: data,
+		updates: updater.NewChecker(""),
+		auth:    authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
+	}
 }
 
-func New(dir string) (*App, error) {
-	return NewWithOptions(dir, Options{Writable: true, Git: true, AutoGit: true, Password: os.Getenv("OBBLOG_ADMIN_PASSWORD")})
-}
-
-func NewWithOptions(dir string, options Options) (*App, error) {
-	if options.PasswordHash != "" && !account.Valid(options.PasswordHash) {
-		return nil, errors.New("无效的持久密码摘要")
-	}
-	if options.PasswordHash == "" && len(options.Password) < 8 {
-		return nil, errors.New("后台密码至少需要 8 个字节，请设置 OBBLOG_ADMIN_PASSWORD")
-	}
-	v, err := vault.Open(dir)
+func (a *App) openVault(c *config.Config) error {
+	v, err := vault.Open(c.Vault)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	a := &App{vault: v, writable: options.Writable, managed: options.Managed, updates: updater.NewChecker(""), auth: authentication{password: sha256.Sum256([]byte(options.Password)), passwordHash: options.PasswordHash, secure: options.SecureCookie, sessions: make(map[[32]byte]time.Time)}}
-	if options.AutoGit && options.Git {
-		options.Git, err = gitsync.IsRepositoryRoot(v.Path)
-		if err != nil {
-			v.Close()
-			return nil, err
-		}
+	repository, err := gitsync.IsRepositoryRoot(v.Path)
+	if err == nil && c.Git && !repository {
+		err = errors.New("已配置的 Git 仓库不可用")
 	}
-	if options.Git {
-		a.git, err = gitsync.OpenWithCredentials(v.Path, options.Credentials)
-		if err != nil {
-			v.Close()
-			return nil, err
-		}
+	if err == nil && repository {
+		a.git, err = gitsync.OpenWithCredentials(v.Path, c.Credentials)
 	}
-	data := options.DataDir
-	if data == "" {
-		data = "./data"
-	}
-	a.dataDir = data
-	a.publications, err = publication.Open(data, v.Path)
 	if err != nil {
 		v.Close()
-		return nil, err
+		return err
 	}
-	return a, nil
+	a.vault = v
+	return nil
 }
 
 func (a *App) Close() error {
@@ -108,7 +79,6 @@ func (a *App) Close() error {
 	}
 	return a.vault.Close()
 }
-func (a *App) VaultPath() string { return a.vault.Path }
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -122,9 +92,6 @@ func (a *App) Handler() http.Handler {
 	a.settingsRoutes(mux)
 	a.gitLogRoutes(mux)
 	private.HandleFunc("POST /api/logout", a.logout)
-	private.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]any{"managed": false, "canInstallUpdate": a.updateInstallEnabled()})
-	})
 	private.HandleFunc("GET /api/git", a.gitStatus)
 	private.HandleFunc("POST /api/git/pull", a.gitPull)
 	private.HandleFunc("POST /api/git/push", a.gitPush)
@@ -250,7 +217,9 @@ func (a *App) gitAction(w http.ResponseWriter, r *http.Request, push bool) {
 		return
 	}
 	var warning string
-	if err := a.updatePublications(r.Context()); err != nil {
+	if !st.CanWrite {
+		warning = "Git 操作已完成，但未确认工作区与远端一致，未更新公开副本：" + st.Message
+	} else if err := a.updatePublications(r.Context(), st.Head, nil); err != nil {
 		log.Printf("refresh publications after sync: %v", err)
 		warning = "Git 同步已完成，公开副本更新失败，请重试更新公开副本"
 	}
@@ -287,11 +256,9 @@ func (a *App) tree(w http.ResponseWriter, r *http.Request) {
 	if s := a.snapshot(w); s != nil {
 		respond(w, struct {
 			*vault.Snapshot
-			Writable bool   `json:"writable"`
 			SaveMode string `json:"saveMode"`
-			Managed  bool   `json:"managed"`
 			TestMode bool   `json:"testMode"`
-		}{s, a.writable, a.saveMode(), a.managed, a.testMode})
+		}{s, a.saveMode(), a.testMode})
 	}
 }
 
@@ -425,10 +392,6 @@ func decodeNote(w http.ResponseWriter, r *http.Request) (*noteInput, bool) {
 }
 
 func (a *App) saveNote(w http.ResponseWriter, r *http.Request) {
-	if !a.writable {
-		fail(w, http.StatusForbidden, "当前为只读模式")
-		return
-	}
 	input, ok := decodeNote(w, r)
 	if !ok {
 		return
@@ -465,12 +428,13 @@ func (a *App) saveNote(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	canPublish := true
-	if result, ok := saved.(*gitsync.Result); ok {
-		canPublish = result.Synced
+	var head string
+	note, _ := saved.(*vault.SavedNote)
+	if result, ok := saved.(*gitsync.Result); ok && result.Synced {
+		head, note = result.GitHead, result.SavedNote
 	}
-	if canPublish {
-		if err := a.updatePublications(r.Context()); err != nil {
+	if note != nil {
+		if err := a.updatePublications(r.Context(), head, note); err != nil {
 			log.Printf("refresh publications after save: %v", err)
 			warning := "笔记已保存，公开副本更新失败，请重试更新公开副本"
 			if result, ok := saved.(*gitsync.Result); ok {

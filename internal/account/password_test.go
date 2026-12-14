@@ -14,9 +14,6 @@ func TestPasswordHash(t *testing.T) {
 	if a == b || !Valid(a) || !Verify(a, "temporary-password-123") || Verify(a, "wrong-password") {
 		t.Fatal("password hashing/verification failed")
 	}
-	if _, err := Hash("short"); err == nil {
-		t.Fatal("short password accepted")
-	}
 	if _, err := Hash("1234567"); err == nil {
 		t.Fatal("7-byte password accepted")
 	}

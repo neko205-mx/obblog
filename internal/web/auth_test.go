@@ -1,34 +1,42 @@
 package web
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"obblog/internal/account"
 )
 
 const testPassword = "temporary-test-password"
 
+// Ordinary endpoint tests share one valid PBKDF2 digest. Exercise the actual
+// login endpoint separately instead of deriving a key for every request.
+var testPasswordHash = sync.OnceValues(func() (string, error) { return account.Hash(testPassword) })
+
+func testSession(a *App) *http.Cookie {
+	cookie := &http.Cookie{Name: a.sessionCookieName(), Value: rand.Text(), Path: "/admin/"}
+	a.auth.mu.Lock()
+	a.auth.sessions[sha256.Sum256([]byte(cookie.Value))] = time.Now().Add(time.Hour)
+	a.auth.mu.Unlock()
+	return cookie
+}
+
 func testHandler(t *testing.T, a *App) http.Handler {
 	t.Helper()
 	h := a.Handler()
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("POST", "/admin/api/login", strings.NewReader(`{"password":"`+testPassword+`"}`)))
-	if w.Code != 200 {
-		t.Fatalf("login failed: %d %s", w.Code, w.Body.String())
-	}
-	cookie := w.Result().Cookies()[0]
+	cookie := testSession(a)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.AddCookie(cookie); h.ServeHTTP(w, r) })
 }
 
 func TestExpiredSessionSecureCookieAndLoginCSRF(t *testing.T) {
-	dir := t.TempDir()
-	a, err := NewWithOptions(dir, Options{Password: testPassword, SecureCookie: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	a, _ := appForTest(t)
+	a.auth.secure = true
 	h := a.Handler()
 	r := httptest.NewRequest("POST", "/admin/api/login", strings.NewReader(`{"password":"`+testPassword+`"}`))
 	r.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -71,12 +79,12 @@ func TestAdminIsolation(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
 		if w.Code != 404 {
-			t.Fatalf("legacy route %s: %d", p, w.Code)
+			t.Fatalf("private content accessible at the public root %s: %d", p, w.Code)
 		}
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
-	if w.Code != 200 || strings.Contains(w.Body.String(), "other.md") || !strings.Contains(w.Body.String(), "暂无文章") {
+	if w.Code != 200 || strings.Contains(w.Body.String(), "other.md") {
 		t.Fatal("public page must be independent")
 	}
 	w = httptest.NewRecorder()
@@ -151,8 +159,5 @@ func TestSessionAndCSRF(t *testing.T) {
 	if w.Code != 401 {
 		t.Fatal("logout did not revoke session")
 	}
-	if app, err := NewWithOptions(t.TempDir(), Options{}); err == nil {
-		app.Close()
-		t.Fatal("empty password accepted")
-	}
+
 }

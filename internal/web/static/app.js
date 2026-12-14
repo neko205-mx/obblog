@@ -5,6 +5,7 @@ import { AttachmentPreview, prepareInlineImages } from "./attachments.mjs";
 const $ = (selector) => document.querySelector(selector);
 const state = { vault: null, tabs: [], current: null, note: null, source: false, expanded: new Set(), request: 0, view: "note", graphTab: false };
 let toastTimer;
+let editorIntent = 0;
 const attachment = new AttachmentPreview($("#attachment-preview"));
 const graphView = new GraphView({
   openNote: (path) => openNote(path),
@@ -249,11 +250,9 @@ function applySnapshot(snapshot) {
   $("#vault-name").textContent = snapshot.name;
   $("#vault-name").title = snapshot.name;
   $("#vault-count").textContent = `${snapshot.notes.length} 篇笔记 · ${snapshot.attachments} 个附件`;
-  $("#access-mode").textContent = snapshot.writable ? "可编辑" : "只读";
-  $("#new-note-button").disabled = !snapshot.writable;
-  $("#new-note-button").title = snapshot.writable ? "新建 Markdown 笔记" : "只读模式";
-  $("#edit-button").disabled = !snapshot.writable || !state.note;
-  $("#edit-button").title = snapshot.writable ? "编辑当前笔记" : "只读模式";
+  $("#save-mode").textContent = snapshot.saveMode === "git" ? "Git 同步" : "本地保存";
+  $("#new-note-button").disabled = false;
+  $("#edit-button").disabled = !state.note;
   renderTree();
 }
 
@@ -279,18 +278,30 @@ async function exitEditor() {
   }
 }
 
-async function startEditor(note, isNew = false) {
-  attachment.close(false);
+// A new/edit intent can supersede another without changing the current view.
+// Don't cancel an in-flight note read until the editor actually opens.
+function beginEditorIntent() {
+  const intent = ++editorIntent;
   const request = state.request;
+  return () => intent === editorIntent && request === state.request && state.vault !== null;
+}
+
+async function startEditor(note, isNew = false, isCurrent = beginEditorIntent()) {
+  if (!isCurrent() || editor.active) return;
+  attachment.close(false);
+  const { view, current } = state;
+  const canOpen = () => isCurrent() && !editor.active && state.view === view && state.current === current;
   if (state.vault.saveMode === "git") {
     try {
       const git = await api("/admin/api/git");
+      if (!canOpen()) return;
       if (!git.canWrite) { toast(git.message); return; }
       if (!isNew && note.gitHead !== git.head) { toast("仓库版本已变化，请重新读取笔记再编辑"); return; }
       note = { ...note, gitHead: git.head };
-    } catch (error) { toast(error.message); return; }
+    } catch (error) { if (canOpen()) toast(error.message); return; }
   }
-  if (!isNew && (request !== state.request || state.view !== "note" || state.current !== note.path || state.note?.revision !== note.revision || editor.active)) return;
+  if (!isNew && (state.view !== "note" || state.current !== note.path || state.note?.revision !== note.revision)) return;
+  state.request++;
   state.view = "edit";
   state.current = note.path;
   state.note = note;
@@ -316,7 +327,8 @@ async function startEditor(note, isNew = false) {
 }
 
 async function newNote() {
-  if (!state.vault?.writable || $("#new-note-dialog").open) return;
+  if (!state.vault || $("#new-note-dialog").open) return;
+  const isCurrent = beginEditorIntent();
   const dialog = $("#new-note-dialog");
   const parent = state.current?.includes("/") ? state.current.slice(0, state.current.lastIndexOf("/") + 1) : "";
   $("#new-note-path").value = `${parent}未命名笔记.md`;
@@ -326,9 +338,10 @@ async function newNote() {
   dialog.showModal();
   $("#new-note-path").focus(); $("#new-note-path").select();
   await closed;
-  if (dialog.returnValue !== "create" || !await leaveEditor()) return;
+  if (dialog.returnValue !== "create" || !isCurrent()) return;
   const path = $("#new-note-path").value;
-  startEditor({ path, title: displayName(path), source: `# ${displayName(path)}\n\n`, revision: "" }, true);
+  if (!await leaveEditor()) return;
+  await startEditor({ path, title: displayName(path), source: `# ${displayName(path)}\n\n`, revision: "" }, true, isCurrent);
 }
 
 function graphLocation(local) {
@@ -449,7 +462,7 @@ function renderDocument() {
   }
   $("#note-status").textContent = `${note.words.toLocaleString()} 字（约） · Markdown · UTF-8`;
   document.title = `${note.title} · OB Vault`;
-  $("#edit-button").disabled = !state.vault?.writable;
+  $("#edit-button").disabled = false;
 }
 
 function scrollToFragment(fragment) {
@@ -466,6 +479,8 @@ async function openNote(path, options = {}) {
   if (!await leaveEditor()) return;
   showReading();
   const request = ++state.request;
+  // A deep link requests editing when navigation begins, not when its read resolves.
+  const editRequested = options.edit ? beginEditorIntent() : null;
   state.current = path;
   state.note = null;
   $("#edit-button").disabled = true;
@@ -486,8 +501,8 @@ async function openNote(path, options = {}) {
     if (request !== state.request) return;
     state.note = note;
     renderDocument();
-    if (options.edit && state.vault?.writable) {
-      await startEditor(note);
+    if (editRequested?.()) {
+      await startEditor(note, false, editRequested);
       return;
     }
     requestAnimationFrame(() => scrollToFragment(fragment));
@@ -560,7 +575,7 @@ $("#file-search").addEventListener("keydown", (event) => {
 });
 $("#search-button").onclick = () => { setPane(true); $("#file-search").focus(); $("#file-search").select(); };
 $("#files-button").onclick = () => { setPane(true); $("#file-search").value = ""; renderTree(); };
-$("#edit-button").onclick = () => { if (state.vault?.writable && state.note) startEditor(state.note); };
+$("#edit-button").onclick = () => { if (state.note) startEditor(state.note); };
 $("#new-note-button").onclick = newNote;
 $("#new-note-path").oninput = () => $("#new-note-path").setCustomValidity("");
 $("#new-note-form").onsubmit = (event) => {
@@ -649,12 +664,12 @@ $("#git-settings-button").onclick = () => openSettings("git");
 async function loadWorkspacePreferences() {
   try {
     const list = await api("/admin/api/preferences");
-    const value = (key, fallback) => list.find((item) => item.key === key)?.value ?? fallback;
-    document.documentElement.classList.toggle("pref-no-live-preview", !value("editor.autoPreview", true));
-    editor.setLivePreview(value("editor.autoPreview", true));
-    editor.setSpellcheck(value("editor.spellcheck", false));
-    editor.setDraftGuard(value("editor.autoSaveDraft", true));
-    graphView.setHoverPreview(value("graph.hoverPreview", true));
+    const prefs = Object.fromEntries(list.map(({ key, value }) => [key, value]));
+    document.documentElement.classList.toggle("pref-no-live-preview", !prefs["editor.autoPreview"]);
+    editor.setLivePreview(prefs["editor.autoPreview"]);
+    editor.setSpellcheck(prefs["editor.spellcheck"]);
+    editor.setDraftGuard(prefs["editor.confirmDiscard"]);
+    graphView.setHoverPreview(prefs["graph.hoverPreview"]);
   } catch { /* Keep defaults when settings are unavailable. */ }
 }
 loadWorkspacePreferences();

@@ -33,7 +33,7 @@ func imageRequest(h http.Handler, name string, data []byte, head string) *httpte
 }
 
 func TestImageUploadPreviewAndSave(t *testing.T) {
-	a, dir := editableApp(t)
+	a, dir := appForTest(t)
 	h := testHandler(t, a)
 	for _, want := range []string{"测试图.svg", "测试图 (1).svg"} {
 		w := imageRequest(h, "测试图.svg", uploadFixture, "")
@@ -69,14 +69,10 @@ func TestImageUploadPreviewAndSave(t *testing.T) {
 }
 
 func TestImageUploadRejections(t *testing.T) {
-	a, _ := editableApp(t)
+	a, _ := appForTest(t)
 	h := testHandler(t, a)
 	if w := imageRequest(a.Handler(), "image.svg", uploadFixture, ""); w.Code != 401 {
 		t.Fatalf("unauthenticated upload: %d", w.Code)
-	}
-	ro, _ := appForTest(t)
-	if w := imageRequest(testHandler(t, ro), "image.svg", uploadFixture, ""); w.Code != 403 {
-		t.Fatalf("read-only upload: %d", w.Code)
 	}
 	if w := imageRequest(h, "fake.png", []byte("<html>not an image</html>"), ""); w.Code != 415 {
 		t.Fatalf("fake image: %d %s", w.Code, w.Body.String())

@@ -382,9 +382,6 @@ func (a *App) serveThemeAsset(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 	active := a.publications.PublicTheme()
-	if active == "" {
-		active = defaultPublicTheme
-	}
 	effective := defaultPublicTheme
 	list := []publicThemeInfo{builtinPublicTheme.info}
 	entries, err := os.ReadDir(a.themeDirectory())
@@ -487,7 +484,7 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) effectivePublicTheme() publicTheme {
 	if a.publications != nil {
-		if id := a.publications.PublicTheme(); id != "" && id != defaultPublicTheme {
+		if id := a.publications.PublicTheme(); id != defaultPublicTheme {
 			if candidate, err := a.loadPublicTheme(id); err == nil && candidate.validate() == nil {
 				return candidate
 			}

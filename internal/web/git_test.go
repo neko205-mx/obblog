@@ -14,7 +14,7 @@ import (
 )
 
 // Every Git mutation in these tests targets a newly created temporary checkout
-// and local bare remote. Never consult OBBLOG_TEST_VAULT or the real notes.
+// and local bare remote.
 func gitCmd(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	base := []string{"-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", dir}
@@ -45,11 +45,7 @@ func gitApp(t *testing.T) (*App, string, string, string) {
 	gitCmd(t, dir, "commit", "-m", "Initial")
 	gitCmd(t, dir, "push", "-u", "origin", "main")
 	gitCmd(t, root, "clone", remote, device)
-	a, err := NewWithOptions(dir, Options{Password: testPassword, Writable: true, Git: true, DataDir: filepath.Join(root, "data")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { a.Close() })
+	a := configuredRuntime(t, dir, filepath.Join(root, "data")).app
 	return a, dir, remote, device
 }
 

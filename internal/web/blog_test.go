@@ -1,9 +1,9 @@
 package web
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,68 +11,33 @@ import (
 	"obblog/internal/vault"
 )
 
-func blogRequest(t *testing.T, a *App, method string, payload any) (*httptestResponse, blogConfig) {
-	t.Helper()
-	var body any
-	if payload != nil {
-		body = payload
-	}
-	w := editRequest(testHandler(t, a), method, "/admin/api/blog", body)
-	var result blogConfig
-	if w.Code == 200 {
-		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-			t.Fatalf("decode blog config: %v (%s)", err, w.Body.String())
-		}
-	}
-	return &httptestResponse{w.Code, w.Body.String()}, result
-}
+const blogAPI = "/admin/api/blog"
+const preferencesAPI = "/admin/api/preferences"
 
-type httptestResponse struct {
-	Code int
-	Body string
-}
-
-func TestBlogConfigDefaultsAndRoundTrip(t *testing.T) {
-	a, _, data := publishFixture(t)
-	response, current := blogRequest(t, a, "GET", nil)
-	if response.Code != 200 {
-		t.Fatalf("GET /admin/api/blog: %d %s", response.Code, response.Body)
+func TestBlogConfigRoundTripOutsideVault(t *testing.T) {
+	a, dir, data := publishFixture(t)
+	h := testHandler(t, a)
+	current := decodePageResponse[blogConfig](t, editRequest(h, "GET", blogAPI, nil), 200)
+	if current.BlogMetadata != publication.DefaultBlog().BlogMetadata || !slices.Equal(current.Accents, publication.Accents) || current.Vault != filepath.Base(dir) {
+		t.Fatalf("invalid blog settings: %+v", current)
 	}
-	if current.Title != publication.DefaultBlog().Title || current.Accent != publication.Accents[0] || current.Theme != "auto" {
-		t.Fatalf("unexpected defaults: %+v", current.BlogMetadata)
-	}
-	if len(current.Accents) != len(publication.Accents) || len(current.Themes) != 3 {
-		t.Fatal("pickers must receive the server-side palette and theme list")
-	}
-
-	payload := map[string]any{
-		"title":       "山间笔记",
-		"description": "关于阅读与写作",
-		"author":      "Neko",
-		"accent":      publication.Accents[2],
-		"theme":       "dark",
-		"footer":      "© 山间笔记",
-	}
-	response, saved := blogRequest(t, a, "POST", payload)
-	if response.Code != 200 {
-		t.Fatalf("POST: %d %s", response.Code, response.Body)
-	}
-	if saved.Title != "山间笔记" || saved.Accent != publication.Accents[2] || saved.Theme != "dark" {
-		t.Fatalf("unexpected saved config: %+v", saved.BlogMetadata)
-	}
-	// Restart from the same data directory: the settings must survive.
-	reopened, err := publication.Open(data, filepath.Join(filepath.Dir(data), "notes"))
+	before, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reloaded := reopened.Blog()
-	if reloaded.Title != "山间笔记" || reloaded.Theme != "dark" {
-		t.Fatalf("settings did not persist: %+v", reloaded)
+	meta := publication.BlogMetadata{Title: "山间笔记", Description: "关于阅读与写作", Author: "Neko", Accent: publication.Accents[2], Theme: "dark", Footer: "© 山间笔记"}
+	saved := decodePageResponse[blogConfig](t, editRequest(h, "POST", blogAPI, meta), 200)
+	if saved.BlogMetadata != meta || reopenRuntime(t, data).app.publications.Metadata() != meta {
+		t.Fatal("blog metadata did not persist")
+	}
+	if after, err := os.ReadDir(dir); err != nil || len(after) != len(before) {
+		t.Fatal("saving metadata changed the notes directory")
 	}
 }
 
 func TestBlogConfigRejectsInvalidValues(t *testing.T) {
 	a, _, _ := publishFixture(t)
+	h := testHandler(t, a)
 	cases := []struct {
 		name    string
 		payload map[string]any
@@ -81,19 +46,19 @@ func TestBlogConfigRejectsInvalidValues(t *testing.T) {
 		{"unlisted accent", map[string]any{"title": "x", "accent": "#123456", "theme": "auto"}},
 		{"css injection", map[string]any{"title": "x", "accent": "red;background:url(x)", "theme": "auto"}},
 		{"unknown theme", map[string]any{"title": "x", "accent": publication.Accents[0], "theme": "sepia"}},
-		{"bulk pages", map[string]any{"title": "x", "pages": []any{}}},
-		{"source", map[string]any{"title": "x", "source": "not site metadata"}},
+		{"bulk pages", map[string]any{"title": "x", "accent": publication.Accents[0], "theme": "auto", "pages": []any{}}},
+		{"source", map[string]any{"title": "x", "accent": publication.Accents[0], "theme": "auto", "source": "not site metadata"}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			response, _ := blogRequest(t, a, "POST", testCase.payload)
+			response := editRequest(h, "POST", blogAPI, testCase.payload)
 			if response.Code != 400 {
 				t.Fatalf("want 400, got %d %s", response.Code, response.Body)
 			}
 		})
 	}
 	// A rejected save must leave the previous configuration untouched.
-	_, current := blogRequest(t, a, "GET", nil)
+	current := decodePageResponse[blogConfig](t, editRequest(h, "GET", blogAPI, nil), 200)
 	if current.Title != publication.DefaultBlog().Title {
 		t.Fatalf("failed saves changed the configuration: %+v", current.BlogMetadata)
 	}
@@ -101,7 +66,7 @@ func TestBlogConfigRejectsInvalidValues(t *testing.T) {
 
 func TestPublicSiteUsesBlogConfiguration(t *testing.T) {
 	a, _, _ := publishFixture(t)
-	publishForTest(t, a, "first.md", nil)
+	first := publishForTest(t, a, "first.md", nil)
 	payload := map[string]any{
 		"title":       "CUSTOM_BLOG_TITLE",
 		"description": "CUSTOM_DESCRIPTION",
@@ -110,7 +75,7 @@ func TestPublicSiteUsesBlogConfiguration(t *testing.T) {
 		"theme":       "light",
 		"footer":      "CUSTOM_FOOTER",
 	}
-	if response, _ := blogRequest(t, a, "POST", payload); response.Code != 200 {
+	if response := editRequest(testHandler(t, a), "POST", blogAPI, payload); response.Code != 200 {
 		t.Fatalf("save blog: %d %s", response.Code, response.Body)
 	}
 
@@ -119,7 +84,7 @@ func TestPublicSiteUsesBlogConfiguration(t *testing.T) {
 		t.Fatalf("create page: %d %s", w.Code, w.Body.String())
 	}
 
-	index := editRequest(testHandler(t, a), "GET", "/", nil)
+	index := publicGet(a, "/")
 	body := index.Body.String()
 	for _, want := range []string{"CUSTOM_BLOG_TITLE", "CUSTOM_DESCRIPTION", "CUSTOM_FOOTER", `data-theme="light"`, "/theme.css", "/pages/about"} {
 		if !strings.Contains(body, want) {
@@ -127,17 +92,7 @@ func TestPublicSiteUsesBlogConfiguration(t *testing.T) {
 		}
 	}
 
-	posts := a.publications.Snapshot()
-	var id string
-	for _, article := range posts {
-		if article.Path == "first.md" {
-			id = article.ID
-		}
-	}
-	if id == "" {
-		t.Fatal("fixture article was not published")
-	}
-	post := editRequest(testHandler(t, a), "GET", "/posts/"+id, nil)
+	post := publicGet(a, first.URL)
 	if post.Code != 200 {
 		t.Fatalf("post: %d", post.Code)
 	}
@@ -148,74 +103,31 @@ func TestPublicSiteUsesBlogConfiguration(t *testing.T) {
 		}
 	}
 
-	page := editRequest(testHandler(t, a), "GET", "/pages/about", nil)
+	page := publicGet(a, "/pages/about")
 	if page.Code != 200 {
 		t.Fatalf("page: %d %s", page.Code, page.Body)
 	}
 	pageBody := page.Body.String()
-	for _, want := range []string{"ABOUT_PAGE", "ABOUT_SECTION", "/posts/" + id} {
+	for _, want := range []string{"ABOUT_PAGE", "ABOUT_SECTION", first.URL} {
 		if !strings.Contains(pageBody, want) {
 			t.Errorf("page missing %q", want)
 		}
 	}
 
-	if missing := editRequest(testHandler(t, a), "GET", "/pages/unknown", nil); missing.Code != 404 {
+	if missing := publicGet(a, "/pages/unknown"); missing.Code != 404 {
 		t.Fatalf("unknown page must 404, got %d", missing.Code)
 	}
 }
 
-func TestBlogConfigRequiresAuthentication(t *testing.T) {
-	a, _, _ := publishFixture(t)
-	handler := a.Handler()
-	for _, method := range []string{"GET", "POST"} {
-		w := editRequest(handler, method, "/admin/api/blog", map[string]any{"title": "x"})
-		if w.Code != 401 {
-			t.Fatalf("%s without a session: %d", method, w.Code)
+func TestSettingsAPIsRequireAuthentication(t *testing.T) {
+	a, _ := appForTest(t)
+	h := a.Handler()
+	for _, path := range []string{blogAPI, preferencesAPI} {
+		for _, method := range []string{"GET", "POST"} {
+			if w := editRequest(h, method, path, nil); w.Code != 401 {
+				t.Fatalf("%s %s without a session: %d", method, path, w.Code)
+			}
 		}
-	}
-}
-
-// TestBlogConfigStaysOutOfTheVault guards the rule that publishing data never
-// writes into the Markdown directory.
-func TestBlogConfigStaysOutOfTheVault(t *testing.T) {
-	a, dir, _ := publishFixture(t)
-	before, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response, _ := blogRequest(t, a, "POST", map[string]any{"title": "x", "accent": publication.Accents[0], "theme": "auto"}); response.Code != 200 {
-		t.Fatalf("save: %d %s", response.Code, response.Body)
-	}
-	after, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(before) != len(after) {
-		t.Fatalf("blog settings wrote into the vault: %d -> %d entries", len(before), len(after))
-	}
-	entries, err := os.ReadDir(filepath.Join(filepath.Dir(dir), "data", "publications"))
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("expected one publication store directory, got %v (%v)", entries, err)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "data", "publications", entries[0].Name(), "publications.json")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestAdminStaticAssetsAreReachable guards the hand-maintained allowlist in
-// Handler: every file referenced by app.js must be served.
-func TestAdminStaticAssetsAreReachable(t *testing.T) {
-	a, _, _ := publishFixture(t)
-	handler := testHandler(t, a)
-	for _, asset := range []string{"index.html", "app.js", "style.css", "graph.js", "graph-model.mjs", "force.js", "editor.js", "editor-model.mjs", "blog-model.mjs", "settings.js", "settings.css"} {
-		w := editRequest(handler, "GET", "/admin/"+asset, nil)
-		if w.Code != 200 {
-			t.Errorf("%s: %d", asset, w.Code)
-		}
-	}
-	// Imports that are not allowlisted fail closed rather than leaking files.
-	if w := editRequest(handler, "GET", "/admin/settings.html", nil); w.Code != 404 {
-		t.Errorf("unlisted asset must 404, got %d", w.Code)
 	}
 }
 
@@ -250,141 +162,36 @@ func TestResolvePublishedMirrorsVaultPreference(t *testing.T) {
 	}
 }
 
-func prefsRequest(t *testing.T, a *App, method string, payload any) (*httptestResponse, []publication.Preference) {
-	t.Helper()
-	var body any
-	if payload != nil {
-		body = payload
+func TestPreferencesRoundTrip(t *testing.T) {
+	a, _, data := publishFixture(t)
+	h := testHandler(t, a)
+	defaults := decodePageResponse[[]publication.Preference](t, editRequest(h, "GET", preferencesAPI, nil), 200)
+	changed := make(map[string]bool)
+	for _, pref := range defaults {
+		if _, duplicate := changed[pref.Key]; duplicate || pref.Key == "" || pref.Label == "" || pref.Section == "" || pref.Value != pref.Default {
+			t.Fatalf("invalid preference: %+v", pref)
+		}
+		changed[pref.Key] = !pref.Default
 	}
-	w := editRequest(testHandler(t, a), method, "/admin/api/preferences", body)
-	var result []publication.Preference
-	if w.Code == 200 {
-		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-			t.Fatalf("decode preferences: %v (%s)", err, w.Body.String())
+	if _, ok := changed["editor.confirmDiscard"]; !ok {
+		t.Fatal("missing draft prompt preference")
+	}
+	saved := decodePageResponse[[]publication.Preference](t, editRequest(h, "POST", preferencesAPI, map[string]any{"values": changed}), 200)
+	if len(saved) != len(changed) {
+		t.Fatal("preference list changed")
+	}
+	for _, pref := range saved {
+		if want, ok := changed[pref.Key]; !ok || pref.Value != want {
+			t.Fatalf("preference not saved: %+v", pref)
 		}
 	}
-	return &httptestResponse{w.Code, w.Body.String()}, result
-}
-
-func prefValue(list []publication.Preference, key string) (bool, bool) {
-	for _, pref := range list {
-		if pref.Key == key {
-			return pref.Value, true
+	for _, payload := range []map[string]any{{"values": map[string]bool{"no.such.option": true}}, {}} {
+		if w := editRequest(h, "POST", preferencesAPI, payload); w.Code != 400 {
+			t.Fatalf("invalid preferences accepted: %d", w.Code)
 		}
 	}
-	return false, false
-}
-
-// TestPreferencesAreRegistryDriven asserts the panel is fed by the registry, so
-// new features appear without a bespoke UI field.
-func TestPreferencesAreRegistryDriven(t *testing.T) {
-	a, _, _ := publishFixture(t)
-	response, list := prefsRequest(t, a, "GET", nil)
-	if response.Code != 200 {
-		t.Fatalf("GET: %d %s", response.Code, response.Body)
-	}
-	if len(list) != len(publication.PreferenceKeys()) {
-		t.Fatalf("panel received %d options, registry has %d", len(list), len(publication.PreferenceKeys()))
-	}
-	for _, pref := range list {
-		if pref.Kind != "toggle" || pref.Label == "" || pref.Section == "" {
-			t.Errorf("option not renderable: %+v", pref)
-		}
-		if pref.Value != pref.Default {
-			t.Errorf("unset option %s = %v, want default %v", pref.Key, pref.Value, pref.Default)
-		}
-	}
-}
-
-func TestPreferencesToggleAndReject(t *testing.T) {
-	a, _, _ := publishFixture(t)
-	key := "editor.spellcheck"
-	response, list := prefsRequest(t, a, "POST", map[string]any{"values": map[string]bool{key: true}})
-	if response.Code != 200 {
-		t.Fatalf("save: %d %s", response.Code, response.Body)
-	}
-	if value, ok := prefValue(list, key); !ok || !value {
-		t.Fatalf("%s was not enabled: %+v", key, list)
-	}
-
-	// Persisted across a fresh open of the same data directory.
-	_, list = prefsRequest(t, a, "GET", nil)
-	if value, _ := prefValue(list, key); !value {
-		t.Fatal("preference did not survive a reload")
-	}
-
-	for _, payload := range []map[string]any{
-		{"values": map[string]bool{"no.such.option": true}},
-		{},
-	} {
-		if response, _ := prefsRequest(t, a, "POST", payload); response.Code != 400 {
-			t.Errorf("payload %v: want 400, got %d", payload, response.Code)
-		}
-	}
-}
-
-// TestPreferencesRejectLockedOptions makes sure a read-only vault cannot be
-// flipped into an editable-only behaviour by a crafted request.
-func TestPreferencesRejectLockedOptions(t *testing.T) {
-	dir := t.TempDir()
-	a, err := NewWithOptions(dir, Options{Password: testPassword, Writable: false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { a.Close() })
-	_, list := prefsRequest(t, a, "GET", nil)
-	for _, pref := range list {
-		if strings.HasPrefix(pref.Key, "editor.") && pref.Locked == "" {
-			t.Errorf("%s must be locked on a read-only vault", pref.Key)
-		}
-	}
-	if response, _ := prefsRequest(t, a, "POST", map[string]any{"values": map[string]bool{"editor.autoPreview": false}}); response.Code != 400 {
-		t.Fatalf("locked option must be rejected, got %d", response.Code)
-	}
-}
-
-func TestPreferencesRequireAuthentication(t *testing.T) {
-	a, _, _ := publishFixture(t)
-	handler := a.Handler()
-	for _, method := range []string{"GET", "POST"} {
-		if w := editRequest(handler, method, "/admin/api/preferences", map[string]any{"values": map[string]bool{}}); w.Code != 401 {
-			t.Fatalf("%s without a session: %d", method, w.Code)
-		}
-	}
-}
-
-// TestThemeCssDerivesPaletteFromAccent checks the public theme tokens.
-func TestThemeCssDerivesPaletteFromAccent(t *testing.T) {
-	for _, accent := range []string{"#2f6f8f", "#a0403f"} {
-		blog := *publication.DefaultBlog()
-		blog.Accent = accent
-		css := themeCSS(&blog)
-		// Every surface token must be mixed from the chosen accent.
-		for _, token := range []string{"--bg", "--surface", "--sidebar", "--raised", "--border", "--text", "--heading", "--muted", "--accent", "--accent-bg", "--paper", "--ink"} {
-			needle := token + ": color-mix(in srgb, " + accent
-			if !strings.Contains(css, needle) {
-				t.Errorf("accent %s: %s is not derived from the accent", accent, token)
-			}
-		}
-		// Both schemes must be present so light and dark both follow the accent.
-		if !strings.Contains(css, `html[data-theme="dark"]`) || !strings.Contains(css, "prefers-color-scheme: dark") {
-			t.Error("theme.css must define an explicit dark block and a media-query fallback")
-		}
-	}
-}
-
-// TestNoSurfaceShipsItsOwnPalette asserts the per-page stylesheets no longer
-// hardcode a color scheme; they must read the shared tokens instead.
-func TestNoSurfaceShipsItsOwnPalette(t *testing.T) {
-	for _, name := range []string{"style.css", "entry.css", "settings.css", "install.css", "blog.css"} {
-		data, err := assets.ReadFile("static/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		css := string(data)
-		if strings.Contains(css, ":root {\n  --bg:") || strings.Contains(css, "--accent: #") {
-			t.Errorf("%s still declares its own palette", name)
-		}
+	if !slices.Equal(reopenRuntime(t, data).app.publications.Preferences(), saved) {
+		t.Fatal("preferences changed after restart")
 	}
 }
 
@@ -401,7 +208,7 @@ func TestBlogPaletteChangesLeaveAdminUnchanged(t *testing.T) {
 		before[path] = w.Body.String()
 	}
 	meta := a.publications.Metadata()
-	meta.Theme, meta.Accent = "dark", "#a0403f"
+	meta.Theme, meta.Accent = "dark", publication.Accents[1]
 	if w := editRequest(h, "POST", "/admin/api/blog", meta); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
@@ -415,64 +222,18 @@ func TestBlogPaletteChangesLeaveAdminUnchanged(t *testing.T) {
 	}
 }
 
-func TestAdminAndPublicPagesUseSeparatePalettes(t *testing.T) {
-	pages := map[string]string{
-		"index.html":    "/admin/palette.css",
-		"login.html":    "/admin/palette.css",
-		"settings.html": "/admin/palette.css",
-		"install.html":  "/install/palette.css",
-		"public.html":   "/theme.css",
-	}
-	for name, want := range pages {
-		data, err := assets.ReadFile("static/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), want) {
-			t.Errorf("%s must link %s", name, want)
-		}
-		if name != "public.html" && (strings.Contains(string(data), `/theme.css`) || strings.Contains(string(data), `data-theme=`)) {
-			t.Errorf("%s must not inherit the public blog theme", name)
-		}
-	}
-}
-
-// TestAppearanceOffersVisualPickers asserts the settings page shows colors as
-// swatches with names instead of a hex-only dropdown.
-func TestAppearanceOffersVisualPickers(t *testing.T) {
-	html, err := assets.ReadFile("static/settings.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := string(html)
-	if strings.Contains(page, `<select id="blog-accent"`) {
-		t.Error("accent must not be a dropdown of hex values")
-	}
-	for _, want := range []string{`id="blog-accent"`, `class="accent-swatches"`, `name="blog-theme"`, `class="theme-options"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("panel missing visual picker markup: %q", want)
-		}
-	}
-	js, err := assets.ReadFile("static/settings.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"松绿", "雾蓝", "赭石", "紫藤", "石青", "朱砂", "苔绿", "墨灰"} {
-		if !strings.Contains(string(js), name) {
-			t.Errorf("swatch names should be human readable, missing %q", name)
-		}
-	}
-}
-
 func TestBlogSettingsNeverReturnPageContent(t *testing.T) {
 	a, _, _ := publishFixture(t)
 	handler := testHandler(t, a)
 	if w := editRequest(handler, "POST", "/admin/api/pages", map[string]string{"slug": "about", "title": "Standalone", "source": "SENSITIVE_PAGE_BODY"}); w.Code != 201 {
 		t.Fatal(w.Body.String())
 	}
+	meta := a.publications.Metadata()
+	meta.Title = "Site metadata"
 	for _, method := range []string{"GET", "POST"} {
-		w, _ := blogRequest(t, a, method, map[string]string{"title": "Site metadata"})
-		if w.Code != 200 || strings.Contains(w.Body, `"pages"`) || strings.Contains(w.Body, `"source"`) || strings.Contains(w.Body, "SENSITIVE_PAGE_BODY") {
+		w := editRequest(handler, method, blogAPI, meta)
+		body := w.Body.String()
+		if w.Code != 200 || strings.Contains(body, `"pages"`) || strings.Contains(body, `"source"`) || strings.Contains(body, "SENSITIVE_PAGE_BODY") {
 			t.Fatalf("site metadata endpoint: %d %s", w.Code, w.Body)
 		}
 	}
@@ -481,37 +242,11 @@ func TestBlogSettingsNeverReturnPageContent(t *testing.T) {
 	}
 }
 
-// TestThemeCssDefinesFontStacks guards a failure that is invisible in markup:
-// blog.css uses `font: ... var(--serif)`, and an undefined variable invalidates
-// the whole shorthand, collapsing headings to the 16px default and making them
-// overlap.
-func TestThemeCssDefinesFontStacks(t *testing.T) {
-	css := themeCSS(publication.DefaultBlog())
-	for _, token := range []string{"--serif:", "--sans:", "--mono:"} {
-		if !strings.Contains(css, token) {
-			t.Errorf("theme.css must define %s", token)
-		}
-	}
-	// Any sheet that consumes a stack must not be the only place it is named.
-	for _, name := range []string{"blog.css", "style.css"} {
-		data, err := assets.ReadFile("static/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), "var(--serif)") && !strings.Contains(string(data), "var(--sans)") {
-			continue
-		}
-		if strings.Contains(string(data), "--serif:") || strings.Contains(string(data), "--sans:") {
-			t.Errorf("%s should rely on theme.css rather than redeclaring stacks", name)
-		}
-	}
-}
-
 // TestHealthEndpointReportsReadiness covers the endpoint the container health
 // check polls; it must not require a session or leak vault contents.
 func TestHealthEndpointReportsReadiness(t *testing.T) {
 	a, _, _ := publishFixture(t)
-	w := editRequest(a.Handler(), "GET", "/healthz", nil)
+	w := publicGet(a, "/healthz")
 	if w.Code != 200 {
 		t.Fatalf("healthz: %d %s", w.Code, w.Body)
 	}

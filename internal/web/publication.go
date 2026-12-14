@@ -59,37 +59,14 @@ func (a *App) publicationStatus(w http.ResponseWriter, r *http.Request) {
 	respond(w, publicationStatus(article))
 }
 
-// blogConfig is what the settings panel loads. Accents and Themes drive the
-// pickers so the browser never invents a value the server would reject.
-// Preferences carries every switch the panel offers; new features register a
-// definition in publication and appear here without touching this type.
 type blogConfig struct {
 	publication.BlogMetadata
-	Accents     []string                 `json:"accents"`
-	Themes      []string                 `json:"themes"`
-	Vault       string                   `json:"vault"`
-	Preferences []publication.Preference `json:"preferences"`
-}
-
-// preferenceLocks reports which switches the running installation cannot offer.
-func (a *App) preferenceLocks() map[string]string {
-	locked := map[string]string{}
-	if !a.writable {
-		for _, key := range []string{"editor.autoPreview", "editor.spellcheck", "editor.autoSaveDraft"} {
-			locked[key] = "当前知识库为只读模式"
-		}
-	}
-	return locked
+	Accents []string `json:"accents"`
+	Vault   string   `json:"vault"`
 }
 
 func (a *App) blogConfigView(metadata publication.BlogMetadata) blogConfig {
-	return blogConfig{
-		BlogMetadata: metadata,
-		Accents:      publication.Accents,
-		Themes:       []string{"auto", "light", "dark"},
-		Vault:        a.vault.Name,
-		Preferences:  a.publications.Preferences(a.preferenceLocks()),
-	}
+	return blogConfig{BlogMetadata: metadata, Accents: publication.Accents, Vault: a.vault.Name}
 }
 
 func (a *App) blogSettings(w http.ResponseWriter, r *http.Request) {
@@ -329,44 +306,30 @@ func (a *App) updateStatus(w http.ResponseWriter, r *http.Request) {
 	respond(w, a.updates.Status(r.Context()))
 }
 
-// preferences returns or updates the panel switches. Unknown or locked keys are
-// rejected, so the server stays the authority on what can be configured.
 func (a *App) preferences(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		respond(w, a.publications.Preferences(a.preferenceLocks()))
-	case http.MethodPost:
-		var input struct {
-			Values map[string]bool `json:"values"`
-		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.Values == nil {
-			fail(w, http.StatusBadRequest, "无效的设置请求")
-			return
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			fail(w, http.StatusBadRequest, "无效的设置请求")
-			return
-		}
-		updated, err := a.publications.SetPreferences(input.Values, a.preferenceLocks())
-		if err != nil {
-			fail(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		respond(w, updated)
-	default:
-		fail(w, http.StatusMethodNotAllowed, "方法不允许")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		respond(w, a.publications.Preferences())
+		return
 	}
+	var input struct {
+		Values map[string]bool `json:"values"`
+	}
+	if !decodeSettingsJSON(w, r, &input, 64<<10, "无效的设置请求") {
+		return
+	}
+	if input.Values == nil {
+		fail(w, http.StatusBadRequest, "无效的设置请求")
+		return
+	}
+	updated, err := a.publications.SetPreferences(input.Values)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	respond(w, updated)
 }
 
 func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		fail(w, 415, "请使用 JSON 请求")
-		return
-	}
 	var input struct {
 		Path        string     `json:"path"`
 		Enabled     *bool      `json:"enabled"`
@@ -374,14 +337,10 @@ func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
 		Revision    string     `json:"revision"`
 		GitHead     string     `json:"gitHead"`
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
-	d.DisallowUnknownFields()
-	if d.Decode(&input) != nil {
-		fail(w, 400, "无效的发布设置")
+	if !decodeSettingsJSON(w, r, &input, 16<<10, "无效的发布设置") {
 		return
 	}
-	var extra any
-	if d.Decode(&extra) != io.EOF || input.Enabled == nil {
+	if input.Enabled == nil {
 		fail(w, 400, "无效的发布设置")
 		return
 	}
@@ -394,22 +353,24 @@ func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	previous := a.publications.Snapshot()[input.Path]
-	if *input.Enabled && (previous == nil || !previous.Enabled) {
-		if !a.publicationCurrent(w, r) {
+	var head string
+	if *input.Enabled && (previous == nil || !previous.Enabled) && a.git != nil {
+		var ok bool
+		head, ok = a.publicationCurrent(w, r)
+		if !ok {
 			return
 		}
-		raw, _, err := a.vault.ReadNote(input.Path)
-		if err != nil {
-			fail(w, 404, "无法读取该笔记")
-			return
-		}
-		if input.Revision != vault.Revision(raw) || (a.git != nil && input.GitHead != a.git.Head(r.Context())) {
-			fail(w, 409, "笔记已变化，请重新读取后发布")
+		if input.GitHead != head {
+			fail(w, 409, "仓库已变化，请重新读取后发布")
 			return
 		}
 	}
-	article, err := a.publications.Set(a.vault, input.Path, *input.Enabled, input.PublishedAt, a.gitHead(r))
+	article, err := a.publications.Set(a.vault, input.Path, *input.Enabled, input.PublishedAt, head, input.Revision)
 	if err != nil {
+		if errors.Is(err, vault.ErrConflict) {
+			fail(w, 409, "笔记已变化，请重新读取后发布")
+			return
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			fail(w, 404, "笔记不存在")
 			return
@@ -421,22 +382,24 @@ func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
 	respond(w, publicationStatus(article))
 }
 
-func (a *App) publicationCurrent(w http.ResponseWriter, r *http.Request) bool {
-	if a.git != nil {
-		status := a.git.Status(r.Context())
-		if !status.CanWrite {
-			fail(w, 409, status.Message)
-			return false
-		}
+func (a *App) publicationCurrent(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if a.git == nil {
+		return "", true
 	}
-	return true
+	status := a.git.Status(r.Context())
+	if !status.CanWrite {
+		fail(w, 409, status.Message)
+		return "", false
+	}
+	return status.Head, true
 }
 
 func (a *App) refreshPublications(w http.ResponseWriter, r *http.Request) {
-	if !a.publicationCurrent(w, r) {
+	head, ok := a.publicationCurrent(w, r)
+	if !ok {
 		return
 	}
-	if err := a.updatePublications(r.Context()); err != nil {
+	if err := a.updatePublications(r.Context(), head, nil); err != nil {
 		log.Printf("refresh publications: %v", err)
 		fail(w, 500, "公开副本更新失败，请检查磁盘空间与目录权限")
 		return
@@ -444,11 +407,12 @@ func (a *App) refreshPublications(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]bool{"ok": true})
 }
 
-func (a *App) updatePublications(ctx context.Context) error {
-	var head string
+func (a *App) updatePublications(ctx context.Context, head string, saved *vault.SavedNote) error {
 	var renames map[string]string
 	if a.git != nil {
-		head = a.git.Head(ctx)
+		if head == "" || a.git.Head(ctx) != head {
+			return vault.ErrConflict
+		}
 		before := a.publications.Head()
 		if before != "" {
 			var err error
@@ -458,7 +422,7 @@ func (a *App) updatePublications(ctx context.Context) error {
 			}
 		}
 	}
-	return a.publications.Refresh(a.vault, renames, head)
+	return a.publications.Refresh(a.vault, renames, head, saved)
 }
 
 // themeRoutes serves the shared palette used by every page. It is public

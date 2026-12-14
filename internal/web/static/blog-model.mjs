@@ -1,11 +1,4 @@
-// Pure validation for the blog settings panel. Kept free of DOM access so the
-// same rules can be exercised with `node --test`; the server repeats every
-// check and stays authoritative.
-export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-// Mirrors publication.Accents. A value outside this list is rejected by the
-// server so the inline --accent custom property can never carry arbitrary CSS.
-export const ACCENTS = ["#406c50", "#2f6f8f", "#8a5a3b", "#7a4b6d", "#3f5d7d", "#a0403f", "#5c6b2f", "#3a3a3a"];
-export const THEMES = ["auto", "light", "dark"];
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function slugify(value) {
   return String(value || "")
@@ -14,16 +7,6 @@ export function slugify(value) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 64)
     .replace(/-+$/, "");
-}
-
-export function validateBlog(input) {
-  const title = String(input?.title ?? "").trim();
-  if (!title) return { ok: false, error: "站点标题不能为空" };
-  const accent = String(input?.accent ?? "").toLocaleLowerCase();
-  if (!ACCENTS.includes(accent)) return { ok: false, error: "请选择预设主题色" };
-  const theme = String(input?.theme ?? "auto");
-  if (!THEMES.includes(theme)) return { ok: false, error: "无效的配色模式" };
-  return { ok: true };
 }
 
 export function validatePage({ title, slug }) {

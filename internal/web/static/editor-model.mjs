@@ -36,7 +36,7 @@ export function wikiSuggestions(text, cursor, notes) {
   if (/[\]\[|#]/.test(query) || query.length > 150) return null;
   const needle = query.toLocaleLowerCase();
   const items = notes.filter((note) => note.path.toLocaleLowerCase().includes(needle)).slice(0, 8).map((note) => ({ path: note.path, insert: note.path.replace(/\.md$/i, "") }));
-  return items.length ? { start, items } : null;
+  return items.length ? { start, end: cursor, token: before.slice(start), items } : null;
 }
 
 export function indentSelection(text, start, end, outdent = false) {

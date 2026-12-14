@@ -3,17 +3,16 @@ package web
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"obblog/internal/account"
 	"strings"
 	"sync"
 	"time"
+
+	"obblog/internal/account"
 )
 
 type authentication struct {
-	password     [32]byte
 	passwordHash string
 	secure       bool
 	mu           sync.Mutex
@@ -68,12 +67,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "登录尝试过多，请一分钟后重试")
 		return
 	}
-	got := sha256.Sum256([]byte(input.Password))
-	valid := subtle.ConstantTimeCompare(got[:], a.auth.password[:]) == 1
-	if a.auth.passwordHash != "" {
-		valid = account.Verify(a.auth.passwordHash, input.Password)
-	}
-	if !valid {
+	if !account.Verify(a.auth.passwordHash, input.Password) {
 		a.auth.failed++
 		fail(w, 401, "密码错误")
 		return

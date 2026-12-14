@@ -17,18 +17,15 @@ import (
 )
 
 type startOptions struct {
-	Vault, Data, Addr                 string
-	Writable, Git, SecureCookie, Test bool
+	Data, Addr, TestSource string
+	Test                   bool
 }
 
 func main() {
 	options := startOptions{}
-	flag.StringVar(&options.Vault, "vault", "", "Legacy vault directory; in test mode, preselect a read-only import source")
 	flag.StringVar(&options.Data, "data", "./data", "Persistent installation/configuration directory")
 	flag.StringVar(&options.Addr, "addr", "127.0.0.1:8080", "HTTP listen address")
-	flag.BoolVar(&options.Writable, "write", true, "Legacy vault mode: enable Markdown editing (enabled by default)")
-	flag.BoolVar(&options.Git, "git", true, "Legacy vault mode: enable Git sync when the directory is a checkout (enabled by default)")
-	flag.BoolVar(&options.SecureCookie, "secure-cookie", false, "Legacy vault mode: force secure cookies (HTTPS is detected automatically)")
+	flag.StringVar(&options.TestSource, "test-source", "", "With -test, preselect a read-only import source")
 	flag.BoolVar(&options.Test, "test", false, "Use a disposable test installation and remove all its data on shutdown")
 	probe := flag.String("probe", "", "Probe the running server at this URL and exit; used by container health checks")
 	showVersion := flag.Bool("version", false, "Print the build version and exit")
@@ -55,41 +52,32 @@ func main() {
 func run(parent context.Context, options startOptions) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	var handler http.Handler
-	if options.Vault != "" && !options.Test {
-		app, err := web.NewWithOptions(options.Vault, web.Options{Writable: options.Writable, Password: os.Getenv("OBBLOG_ADMIN_PASSWORD"), SecureCookie: options.SecureCookie, Git: options.Git, AutoGit: true, DataDir: options.Data})
-		if err != nil {
-			return err
-		}
-		defer func() { result = errors.Join(result, app.Close()) }()
-		handler = app.Handler()
-		log.Printf("Legacy vault mode (%s). Start without -vault to use persistent web installation.", app.VaultPath())
-	} else {
-		var runtime *web.Runtime
-		var err error
-		if options.Test {
-			runtime, err = web.OpenTestRuntime(options.Vault)
-		} else {
-			runtime, err = web.OpenRuntime(options.Data)
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { result = errors.Join(result, runtime.Close()) }()
-		handler = runtime.Handler()
-		if options.Test {
-			log.Print("测试模式")
-			go func() {
-				select {
-				case <-runtime.Done():
-					cancel()
-				case <-ctx.Done():
-				}
-			}()
-		}
+	var runtime *web.Runtime
+	var err error
+	switch {
+	case options.Test:
+		runtime, err = web.OpenTestRuntime(options.TestSource)
+	case options.TestSource != "":
+		return errors.New("-test-source 只能与 -test 一起使用")
+	default:
+		runtime, err = web.OpenRuntime(options.Data)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, runtime.Close()) }()
+	if options.Test {
+		log.Print("测试模式")
+		go func() {
+			select {
+			case <-runtime.Done():
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
 	}
 	server := &http.Server{
-		Addr: options.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
+		Addr: options.Addr, Handler: runtime.Handler(), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second,
 	}
 	shutdownDone := make(chan struct{})

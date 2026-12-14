@@ -1,4 +1,3 @@
-import { validateBlog } from "./blog-model.mjs";
 import { initPages } from "./pages.js";
 
 const $ = (id) => document.getElementById(id);
@@ -51,7 +50,7 @@ $("git-token").oninput = () => { if ($("git-token").value) $("clear-token").chec
 
 $("settings-form").onsubmit = async (event) => {
   event.preventDefault();
-  if (!context?.managed || workInProgress()) return;
+  if (!context || workInProgress()) return;
   error();
   const password = $("new-password").value;
   const confirmation = $("confirm-password").value;
@@ -154,7 +153,6 @@ const ACCENT_NAMES = {
 function renderAccentSwatches(values, selected) {
   const container = $("blog-accent");
   container.replaceChildren();
-  const current = selected || values[0] || "";
   for (const value of values) {
     const label = document.createElement("label");
     label.className = "accent-swatch";
@@ -164,7 +162,7 @@ function renderAccentSwatches(values, selected) {
     radio.type = "radio";
     radio.name = "blog-accent";
     radio.value = value;
-    radio.checked = value === current;
+    radio.checked = value === selected;
     radio.onchange = () => { blogPreview(); saveAppearance(); };
     label.append(radio, el("span", "accent-dot"), el("span", "accent-name", ACCENT_NAMES[value] || value));
     container.append(label);
@@ -190,23 +188,16 @@ function blogPreview() {
 
 function renderBlog(config) {
   blogDirty = false;
-  $("blog-title").value = config.title || "";
-  $("blog-description").value = config.description || "";
-  $("blog-author").value = config.author || "";
-  $("blog-footer").value = config.footer || "";
-  $("blog-state").textContent = config.vault || "";
+  $("blog-title").value = config.title;
+  $("blog-description").value = config.description;
+  $("blog-author").value = config.author;
+  $("blog-footer").value = config.footer;
+  $("blog-state").textContent = config.vault;
 }
 
 // Send only persisted fields, never GET-only metadata.
-function blogSettingsPayload(config) {
-  return {
-    title: config.title ?? "",
-    description: config.description ?? "",
-    author: config.author ?? "",
-    footer: config.footer ?? "",
-    accent: config.accent ?? "",
-    theme: config.theme ?? "auto",
-  };
+function appearancePayload({ title, description, author, footer }) {
+  return { title, description, author, footer, accent: selectedAccent(), theme: selectedTheme() };
 }
 
 function blogPayload() {
@@ -226,8 +217,7 @@ $("blog-form").onsubmit = async (event) => {
   event.preventDefault();
   if (siteBusy || !blogConfig) return;
   const payload = blogPayload();
-  const checked = validateBlog(payload);
-  if (!checked.ok) { blogError(checked.error); return; }
+  if (!payload.title) { blogError("站点标题不能为空"); return; }
   setSiteBusy(true);
   blogError();
   $("blog-state").textContent = "保存中…";
@@ -242,7 +232,7 @@ $("blog-form").onsubmit = async (event) => {
 };
 
 function renderAppearance() {
-  renderAccentSwatches(blogConfig.accents || [], blogConfig.accent);
+  renderAccentSwatches(blogConfig.accents, blogConfig.accent);
   for (const input of document.querySelectorAll('input[name="blog-theme"]')) input.checked = input.value === blogConfig.theme;
   blogPreview();
 }
@@ -276,7 +266,7 @@ function loadSiteSettings() {
 
 async function saveAppearance() {
   if (siteBusy || !blogConfig) return;
-  const body = blogSettingsPayload({ ...blogConfig, accent: selectedAccent(), theme: selectedTheme() });
+  const body = appearancePayload(blogConfig);
   setSiteBusy(true);
   alertAt("appearance-error");
   $("appearance-state").textContent = "保存中…";
@@ -293,7 +283,6 @@ async function saveAppearance() {
 
 // Public blog templates are independent of the workbench palette above.
 const themeEndpoint = "/admin/api/themes";
-const defaultTheme = "default";
 let themeCatalog, themeLoading = false, themeSaving = false;
 
 function renderBlogThemeSelection() {
@@ -313,7 +302,7 @@ function renderBlogThemeSelection() {
 }
 
 function setBlogThemes(result) {
-  themeCatalog = { ...result, active: result.active || defaultTheme, effective: result.effective || defaultTheme };
+  themeCatalog = result;
   const select = $("blog-template-select");
   const { active, effective, themes } = themeCatalog;
   const label = (id) => themes.find((theme) => theme.id === id)?.name || id;
@@ -389,13 +378,10 @@ function renderPreferences(list, focusKey) {
     const row = el("label", "pref-row");
     const text = el("span", "pref-text");
     text.append(el("strong", "", pref.label));
-    if (pref.note) text.append(el("small", "", pref.note));
-    if (pref.locked) text.append(el("small", "", pref.locked));
     const toggle = el("input", "pref-toggle");
     toggle.type = "checkbox";
     toggle.setAttribute("role", "switch");
     toggle.checked = Boolean(pref.value);
-    toggle.disabled = Boolean(pref.locked);
     toggle.onchange = () => savePreference(pref.key, toggle.checked);
     if (pref.key === focusKey) restoreFocus = toggle;
     row.append(text, toggle);
@@ -580,13 +566,9 @@ function renderPublicationTable() {
     const selector = el("td", "publication-row-selector");
     selector.append(check);
     const titleCell = el("td", "publication-row-title");
-    if (article.editable === false) titleCell.append(el("strong", "", title));
-    else {
-      const link = el("a", "", title);
-      link.href = `/admin/?${new URLSearchParams({ note: article.path, edit: "1" })}`;
-      titleCell.append(link);
-    }
-    titleCell.append(el("small", "", article.path));
+    const edit = el("a", "", title);
+    edit.href = `/admin/?${new URLSearchParams({ note: article.path, edit: "1" })}`;
+    titleCell.append(edit, el("small", "", article.path));
     const terms = el("td", "publication-row-terms");
     const categories = article.categories || [];
     const tags = article.tags || [];
@@ -896,6 +878,8 @@ const typechoSkipLabels = {
 };
 const typechoDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Shanghai" });
 const typechoFile = $("typecho-import-file");
+const typechoSite = $("typecho-import-site");
+const selectedTypechoSite = () => (typechoSite.value || "").trim();
 let typechoImportBusy = false, typechoReviewed = null;
 
 function typechoFileError(file) {
@@ -908,9 +892,9 @@ function typechoFileError(file) {
 
 function updateTypechoControls() {
   const file = typechoFile.files[0];
-  typechoFile.disabled = typechoImportBusy;
+  typechoFile.disabled = typechoSite.disabled = typechoImportBusy;
   $("typecho-import-preview").disabled = typechoImportBusy || Boolean(typechoFileError(file));
-  $("typecho-import-apply").disabled = typechoImportBusy || !typechoReviewed || typechoReviewed.file !== file;
+  $("typecho-import-apply").disabled = typechoImportBusy || !typechoReviewed || typechoReviewed.file !== file || typechoReviewed.site !== selectedTypechoSite();
   $("typecho-import-form").setAttribute("aria-busy", String(typechoImportBusy));
 }
 
@@ -920,16 +904,17 @@ function hideTypechoResult() {
   $("typecho-import-summary").textContent = "";
 }
 
-async function requestTypecho(action, file, checksum) {
+async function requestTypecho(action, file, site, checksum) {
   const body = new FormData();
   body.append("file", file);
+  if (site) body.append("site", site);
   if (action === "apply") body.append("checksum", checksum);
   const response = await fetch(typechoImportURL + action, { method: "POST", cache: "no-store", body });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(response.status === 401 ? "会话已过期，请重新登录" : data?.error || data?.message || `导入请求失败（${response.status}）`);
   }
-  if (!Array.isArray(data?.posts) || !["ready", "existing", "conflicts", "skipped"].every(key => Number.isSafeInteger(data.summary?.[key]) && data.summary[key] >= 0)) {
+  if (!Array.isArray(data?.posts) || !["ready", "existing", "conflicts", "skipped", "imported"].every(key => Number.isSafeInteger(data.summary?.[key]) && data.summary[key] >= 0)) {
     throw new Error("服务器没有返回有效的导入结果，请重新预览。");
   }
   return data;
@@ -945,11 +930,9 @@ function safeTypechoPostURL(value) {
 }
 
 function renderTypechoResult(data, applied) {
-  const { ready, existing, conflicts, skipped } = data.summary;
+  const { ready, existing, conflicts, skipped, imported } = data.summary;
   const visibleStatuses = applied ? ["imported", "existing"] : ["ready", "existing", "conflict"];
   const posts = data.posts.filter(post => post && visibleStatuses.includes(post.status));
-  const imported = Number.isSafeInteger(data.summary.imported) && data.summary.imported >= 0
-    ? data.summary.imported : posts.filter(post => post.status === "imported").length;
   $("typecho-import-result-title").textContent = applied ? "导入结果" : "导入检查结果";
   $("typecho-import-summary").textContent = [
     applied ? `已导入 ${imported} 篇` : `待导入 ${ready} 篇`,
@@ -998,7 +981,7 @@ function renderTypechoResult(data, applied) {
   $("typecho-import-result").hidden = false;
 }
 
-typechoFile.onchange = () => {
+typechoSite.oninput = typechoFile.onchange = () => {
   typechoReviewed = null;
   hideTypechoResult();
   $("typecho-import-status").textContent = "";
@@ -1010,7 +993,9 @@ $("typecho-import-form").onsubmit = async (event) => {
   event.preventDefault();
   if (typechoImportBusy) return;
   const file = typechoFile.files[0];
-  const invalid = typechoFileError(file);
+  const site = selectedTypechoSite();
+  const invalid = typechoFileError(file) || (site && !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(site)
+    ? "来源标识应为 1 至 48 位小写字母、数字、下划线或连字符，以字母或数字开头。" : "");
   if (invalid) { alertAt("typecho-import-error", invalid); return; }
   typechoReviewed = null;
   hideTypechoResult();
@@ -1019,12 +1004,12 @@ $("typecho-import-form").onsubmit = async (event) => {
   typechoImportBusy = true;
   updateTypechoControls();
   try {
-    const data = await requestTypecho("preview", file);
-    if (typechoFile.files[0] !== file) return;
+    const data = await requestTypecho("preview", file, site);
+    if (typechoFile.files[0] !== file || selectedTypechoSite() !== site) return;
     renderTypechoResult(data, false);
     const blocked = data.blocked || (data.summary.conflicts ? "解决路径冲突后重新预览。" : "");
     const canImport = data.summary.ready > 0 && data.summary.conflicts === 0 && !blocked;
-    if (canImport && typeof data.checksum === "string" && data.checksum.trim()) typechoReviewed = { file, checksum: data.checksum };
+    if (canImport && typeof data.checksum === "string" && data.checksum.trim()) typechoReviewed = { file, site, checksum: data.checksum };
     alertAt("typecho-import-error", blocked || (canImport && !typechoReviewed ? "服务器未返回校验值，请重新预览。" : ""));
     $("typecho-import-status").textContent = "";
   } catch (error) {
@@ -1037,9 +1022,9 @@ $("typecho-import-form").onsubmit = async (event) => {
 };
 
 $("typecho-import-apply").onclick = async () => {
-  if (typechoImportBusy || !typechoReviewed || typechoReviewed.file !== typechoFile.files[0]) return;
+  if (typechoImportBusy || !typechoReviewed || typechoReviewed.file !== typechoFile.files[0] || typechoReviewed.site !== selectedTypechoSite()) return;
   if (workInProgress()) { alertAt("typecho-import-error", "后台正在保存或同步，请稍候再确认导入。"); return; }
-  const { file, checksum } = typechoReviewed;
+  const { file, site, checksum } = typechoReviewed;
   // Any apply attempt consumes the review. A lost response may still have
   // completed the import; the administrator must preview again before retrying.
   typechoReviewed = null;
@@ -1049,7 +1034,7 @@ $("typecho-import-apply").onclick = async () => {
   updateTypechoControls();
   let refresh = false;
   try {
-    const data = await requestTypecho("apply", file, checksum);
+    const data = await requestTypecho("apply", file, site, checksum);
     renderTypechoResult(data, true);
     if (data.blocked) alertAt("typecho-import-error", data.blocked);
     $("typecho-import-status").textContent = data.message || (data.blocked ? "导入已阻止。" : "导入完成。");
@@ -1232,18 +1217,14 @@ async function initialize() {
   try {
     context = await request(endpoint);
     $("end-test-button").hidden = !context.testMode;
-    if (context.managed) {
-      $("vault-path").value = context.vault;
-      $("git-username").value = context.username || "";
-      $("save-mode").textContent = context.git ? "Git 同步" : "本地目录";
-      $("token-state").textContent = context.tokenConfigured ? "已设置" : "未设置";
-      $("git-token").placeholder = context.tokenConfigured ? "留空保留，填写替换" : "公开仓库可留空";
-      $("clear-token-label").hidden = !context.tokenConfigured;
-      updateSource();
-      $("settings-form").hidden = $("save-settings").disabled = false;
-    } else {
-      $("settings-loading").textContent = "使用命令行管理知识库路径和管理员密码。";
-    }
+    $("vault-path").value = context.vault;
+    $("git-username").value = context.username;
+    $("save-mode").textContent = context.git ? "Git 同步" : "本地目录";
+    $("token-state").textContent = context.tokenConfigured ? "已设置" : "未设置";
+    $("git-token").placeholder = context.tokenConfigured ? "留空保留，填写替换" : "公开仓库可留空";
+    $("clear-token-label").hidden = !context.tokenConfigured;
+    updateSource();
+    $("settings-form").hidden = $("save-settings").disabled = false;
     if (context.problem) {
       for (const tab of tabs) tab.hidden = tabKey(tab) !== "system";
       $("system-version").hidden = true;
@@ -1252,6 +1233,6 @@ async function initialize() {
     }
     showTab(selectedTab());
   } catch (error) { alertAt("settings-notice", error.message); }
-  finally { $("settings-loading").hidden = context?.managed !== false; }
+  finally { $("settings-loading").hidden = true; }
 }
 initialize();

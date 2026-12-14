@@ -13,18 +13,6 @@ import (
 	"obblog/internal/vault"
 )
 
-// Editing fixtures are always created in t.TempDir. Never use OBBLOG_TEST_VAULT here.
-func editableApp(t *testing.T) (*App, string) {
-	t.Helper()
-	_, dir := appForTest(t)
-	app, err := NewWithOptions(dir, Options{Writable: true, Password: testPassword, DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { app.Close() })
-	return app, dir
-}
-
 func editRequest(handler http.Handler, method, endpoint string, body any) *httptest.ResponseRecorder {
 	data, _ := json.Marshal(body)
 	r := httptest.NewRequest(method, endpoint, bytes.NewReader(data))
@@ -35,7 +23,7 @@ func editRequest(handler http.Handler, method, endpoint string, body any) *httpt
 }
 
 func TestEditSaveAndRead(t *testing.T) {
-	app, dir := editableApp(t)
+	app, dir := appForTest(t)
 	handler := testHandler(t, app)
 	source := "\ufeff---\r\ncustom:\r\n  nested: true\r\n---\r\n# 编辑测试\r\n[[other]]\r\n"
 	w := editRequest(handler, "PUT", "/admin/api/note", noteInput{Path: "欢迎.md", Source: source, Revision: vault.Revision([]byte("# Hello\n\n[[other]]"))})
@@ -72,7 +60,7 @@ func TestEditSaveAndRead(t *testing.T) {
 }
 
 func TestEditRejections(t *testing.T) {
-	app, dir := editableApp(t)
+	app, dir := appForTest(t)
 	handler := testHandler(t, app)
 	for _, tc := range []struct {
 		method string
@@ -113,26 +101,23 @@ func TestEditRejections(t *testing.T) {
 	}
 }
 
-func TestReadOnlyRejectsAllWrites(t *testing.T) {
-	app, dir := appForTest(t)
-	for _, method := range []string{"POST", "PUT"} {
-		w := editRequest(testHandler(t, app), method, "/admin/api/note", noteInput{Path: "new.md", Source: "must not write"})
-		if w.Code != 403 {
-			t.Fatalf("read-only %s accepted", method)
-		}
+func TestNoteFilePermissionsEnforced(t *testing.T) {
+	a, dir := appForTest(t)
+	name := filepath.Join(dir, "other.md")
+	if err := os.Chmod(name, 0444); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "new.md")); !os.IsNotExist(err) {
-		t.Fatal("read-only mode created a file")
+	resp := editRequest(testHandler(t, a), "PUT", "/admin/api/note", noteInput{Path: "other.md", Source: "changed", Revision: vault.Revision([]byte("# Other"))})
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("mode 0444: got %d", resp.Code)
 	}
-	w := httptest.NewRecorder()
-	testHandler(t, app).ServeHTTP(w, httptest.NewRequest("GET", "/admin/api/vault", nil))
-	if !strings.Contains(w.Body.String(), `"writable":false`) {
-		t.Fatal("read-only capability missing")
+	if got, err := os.ReadFile(name); err != nil || string(got) != "# Other" {
+		t.Fatal("unwritable file changed")
 	}
 }
 
 func TestCrossOriginWriteRejected(t *testing.T) {
-	app, dir := editableApp(t)
+	app, dir := appForTest(t)
 	r := httptest.NewRequest("POST", "/admin/api/note", strings.NewReader(`{"path":"new.md","source":"cross-site"}`))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://unrelated.invalid")

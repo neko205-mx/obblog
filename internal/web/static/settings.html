@@ -169,6 +169,9 @@
       <details class="typecho-import settings-section">
         <summary>Typecho 导入</summary>
         <form id="typecho-import-form">
+          <label for="typecho-import-site">来源站点标识（可选）</label>
+          <input id="typecho-import-site" name="site" maxlength="48" autocomplete="off" placeholder="默认站点请留空" aria-describedby="typecho-import-site-hint">
+          <p class="field-note" id="typecho-import-site-hint">同一旧站每次保持一致；原有导入请留空。多个旧站可用不同的小写英文或数字标识区分。</p>
           <label for="typecho-import-file">Typecho 数据库备份</label>
           <input id="typecho-import-file" name="file" type="file" accept=".sql" aria-describedby="typecho-import-file-hint" required>
           <p id="typecho-import-file-hint" class="field-note">MySQL .sql · UTF-8 · 最大 32 MiB</p>

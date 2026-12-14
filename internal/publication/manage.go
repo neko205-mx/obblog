@@ -36,7 +36,7 @@ func (s *Store) SetPublishedBatch(v *vault.Vault, paths []string, enabled bool) 
 			if snapshot.Files[path] == nil {
 				return 0, fs.ErrNotExist
 			}
-			copy, err := s.copy(v, snapshot, previous)
+			copy, err := s.copy(v, snapshot, previous, "")
 			if err != nil {
 				return 0, err
 			}

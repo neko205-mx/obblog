@@ -2,9 +2,8 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"obblog/internal/account"
 	"obblog/internal/config"
@@ -47,23 +45,25 @@ func OpenRuntime(dir string) (*Runtime, error) {
 	}
 	rt := &Runtime{dir: abs, clone: gitsync.Clone}
 	c, err := config.Load(abs)
-	if err == nil {
-		rt.app, err = appFromConfig(c, rt.dir)
-		if err != nil {
-			// Keep authenticated recovery settings available if a mount or Git
-			// configuration changes, without reopening first-install access.
-			rt.problem = "知识库暂时不可用，请重新选择目录或调整 Git 设置"
-			rt.app = &App{managed: true, dataDir: rt.dir, auth: authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)}}
-			rt.app.publications, _ = publication.Open(rt.dir, c.Vault)
-			rt.handler = recoveryHandler(rt.app)
-		} else {
-			rt.handler = rt.app.Handler()
-		}
-		rt.settings = c
+	if errors.Is(err, fs.ErrNotExist) {
 		return rt, nil
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return nil, err
+	}
+	rt.settings = c
+	rt.app = newApp(c, abs)
+	// A corrupt or unsupported publication/preferences store is not a missing
+	// mount. Surface its error instead of exposing a blank recovery blog.
+	rt.app.publications, err = publication.Open(abs, c.Vault)
+	if err != nil {
+		return nil, fmt.Errorf("无法读取发布数据: %w", err)
+	}
+	if err := rt.app.openVault(c); err != nil {
+		rt.problem = "知识库暂时不可用，请重新选择目录或调整 Git 设置"
+		rt.handler = recoveryHandler(rt.app)
+	} else {
+		rt.handler = rt.app.Handler()
 	}
 	return rt, nil
 }
@@ -89,10 +89,6 @@ func recoveryHandler(a *App) http.Handler {
 	return mux
 }
 
-func appFromConfig(c *config.Config, data string) (*App, error) {
-	return NewWithOptions(c.Vault, Options{Writable: true, Git: true, AutoGit: !c.Git, PasswordHash: c.PasswordHash, SecureCookie: c.SecureCookie, Credentials: c.Credentials, Managed: true, DataDir: data})
-}
-
 func (rt *Runtime) Close() error {
 	rt.installMu.Lock()
 	defer rt.installMu.Unlock()
@@ -107,7 +103,6 @@ func (rt *Runtime) Close() error {
 		rt.app.auth.mu.Lock()
 		rt.app.auth.sessions = nil
 		rt.app.auth.passwordHash = ""
-		rt.app.auth.password = [32]byte{}
 		rt.app.auth.mu.Unlock()
 	}
 	if rt.testMode {
@@ -227,13 +222,13 @@ func (rt *Runtime) settingsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	c := *rt.settings
 	problem := rt.problem
-	writable, gitEnabled := a.vault != nil && a.writable, a.git != nil
+	gitEnabled := a.git != nil
 	canInstallUpdate := a.vault != nil && a.updateInstallEnabled()
 	rt.mu.RUnlock()
 	switch {
 	case r.URL.Path == "/admin/api/settings" && r.Method == "GET":
 		_, err := exec.LookPath("git")
-		respond(w, map[string]any{"managed": true, "vault": c.Vault, "writable": writable, "git": gitEnabled, "tokenConfigured": c.Credentials.Token != "", "username": c.Credentials.Username, "gitAvailable": err == nil, "problem": problem, "testMode": rt.testMode, "canInstallUpdate": canInstallUpdate})
+		respond(w, map[string]any{"vault": c.Vault, "git": gitEnabled, "tokenConfigured": c.Credentials.Token != "", "username": c.Credentials.Username, "gitAvailable": err == nil, "problem": problem, "testMode": rt.testMode, "canInstallUpdate": canInstallUpdate})
 	case r.URL.Path == "/admin/api/settings" && r.Method == "POST":
 		rt.configure(w, r, false)
 	case r.URL.Path == "/admin/api/settings/directories" && r.Method == "GET":
@@ -280,10 +275,6 @@ type setupInput struct {
 	ClearToken   bool   `json:"clearToken"`
 	Password     string `json:"password"`
 	Confirmation string `json:"confirmation"`
-	// Older browser clients may still send these; they no longer gate features.
-	Writable     bool `json:"writable"`
-	Git          bool `json:"git"`
-	SecureCookie bool `json:"secureCookie"`
 }
 
 func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial bool) {
@@ -312,21 +303,8 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 	}
 	f.Close()
 	defer os.Remove(lock)
-	media := r.Header.Get("Content-Type")
-	if !strings.HasPrefix(media, "application/json") {
-		fail(w, 415, "请使用 JSON 请求")
-		return
-	}
 	var input setupInput
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
-	d.DisallowUnknownFields()
-	if d.Decode(&input) != nil {
-		fail(w, 400, "无效的设置请求")
-		return
-	}
-	var extra any
-	if d.Decode(&extra) != io.EOF {
-		fail(w, 400, "无效的设置请求")
+	if !decodeSettingsJSON(w, r, &input, 16<<10, "无效的设置请求") {
 		return
 	}
 	rt.mu.RLock()
@@ -382,19 +360,20 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 			cleanup()
 		}
 	}()
-	if input.Mode == "empty" {
-		credentials = gitsync.Credentials{}
-	}
-	if rt.testMode {
+	if input.Mode == "empty" || rt.testMode {
 		credentials = gitsync.Credentials{}
 	}
 	if !initial && name != old.Vault && old.Credentials.Token != "" && input.Token == "" && !input.ClearToken && input.Mode != "empty" {
 		fail(w, 400, "更换知识库时请重新填写 Token，或明确清除已保存 Token")
 		return
 	}
-	c := &config.Config{Version: 1, Vault: name, Writable: true, SecureCookie: secureRequest(r), PasswordHash: passwordHash, Credentials: credentials}
-	a, err := appFromConfig(c, rt.dir)
-	if err != nil {
+	c := &config.Config{
+		Version: config.Version, Vault: name, PasswordHash: passwordHash, Credentials: credentials,
+		SecureCookie: old.SecureCookie || secureRequest(r),
+		Git:          name == old.Vault && old.Git,
+	}
+	a := newApp(c, rt.dir)
+	if err := a.openVault(c); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -417,10 +396,14 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 		fail(w, 401, "会话已失效，请重新登录后保存设置")
 		return
 	}
-	// A request may have published while the replacement app was being prepared.
+	// Load once under the swap lock so concurrent publications are included.
 	a.publications, err = publication.Open(rt.dir, a.vault.Path)
 	if err != nil {
 		a.Close()
+		if errors.Is(err, publication.ErrInvalidStore) {
+			fail(w, 400, err.Error())
+			return
+		}
 		fail(w, 500, "无法读取发布记录")
 		return
 	}

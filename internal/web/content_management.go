@@ -13,13 +13,12 @@ import (
 
 func (a *App) listPublications(w http.ResponseWriter, r *http.Request) {
 	type row struct {
-		Path     string `json:"path"`
-		Editable bool   `json:"editable"`
+		Path string `json:"path"`
 		publicationInfo
 	}
 	list := []row{}
 	for path, article := range a.publications.Snapshot() {
-		list = append(list, row{Path: path, Editable: a.writable, publicationInfo: publicationStatus(article)})
+		list = append(list, row{Path: path, publicationInfo: publicationStatus(article)})
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].PublishedAt.Equal(*list[j].PublishedAt) {
@@ -52,8 +51,10 @@ func (a *App) batchPublications(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[p] = true
 	}
-	if *input.Enabled && !a.publicationCurrent(w, r) {
-		return
+	if *input.Enabled {
+		if _, ok := a.publicationCurrent(w, r); !ok {
+			return
+		}
 	}
 	changed, err := a.publications.SetPublishedBatch(a.vault, input.Paths, *input.Enabled)
 	if err != nil {

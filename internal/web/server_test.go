@@ -22,12 +22,7 @@ func appForTest(t *testing.T) (*App, string) {
 			t.Fatal(err)
 		}
 	}
-	app, err := NewWithOptions(dir, Options{Password: testPassword, DataDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { app.Close() })
-	return app, dir
+	return configuredRuntime(t, dir, t.TempDir()).app, dir
 }
 
 func TestEndpoints(t *testing.T) {
@@ -57,7 +52,6 @@ func TestEndpoints(t *testing.T) {
 		{"GET", "/admin/api/asset?path=photo.svg", 200, "<svg"},
 		{"GET", "/admin/api/asset?path=.hidden.md", 404, ""},
 		{"GET", "/admin/api/asset?path=other.md", 404, ""},
-		{"POST", "/admin/api/note?path=other.md", 403, "只读模式"},
 		{"PUT", "/admin/api/vault", 405, ""},
 		{"POST", "/admin/api/graph", 405, ""},
 	} {
@@ -104,7 +98,7 @@ func TestNoteResponseAndRefresh(t *testing.T) {
 	}
 }
 
-func TestReadOnlyAndConcurrentRequests(t *testing.T) {
+func TestConcurrentReadsDoNotModifyNotes(t *testing.T) {
 	app, dir := appForTest(t)
 	handler := testHandler(t, app)
 	var group sync.WaitGroup
@@ -160,44 +154,31 @@ func TestNoteSizeLimit(t *testing.T) {
 	}
 }
 
-func TestRealVaultHTTP(t *testing.T) {
-	dir := os.Getenv("OBBLOG_TEST_VAULT")
-	if dir == "" {
-		t.Skip("set OBBLOG_TEST_VAULT for read-only integration testing")
+func TestDemoVaultHTTP(t *testing.T) {
+	const dir = "../../demo-vault"
+	rt := configuredRuntime(t, dir, t.TempDir())
+	cookie := testSession(rt.app)
+	get := func(path string) *httptest.ResponseRecorder { return runtimeRequest(rt, "GET", path, cookie, nil) }
+	snapshot := decodePageResponse[vault.Snapshot](t, get("/admin/api/vault"), 200)
+	if len(snapshot.Notes) == 0 {
+		t.Fatal("demo vault is empty")
 	}
-	app, err := NewWithOptions(dir, Options{Password: testPassword})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
-	handler := testHandler(t, app)
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest("GET", "/admin/api/vault", nil))
-	var snapshot vault.Snapshot
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &snapshot) != nil {
-		t.Fatal("real vault directory API failed")
-	}
-	for _, n := range snapshot.Notes {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest("GET", "/admin/api/note?"+url.Values{"path": {n.Path}}.Encode(), nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("real note API returned %d", w.Code)
-		}
-		var note struct {
-			Source string `json:"source"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &note); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(n.Path)))
-		if err != nil || note.Source != string(raw) {
-			t.Fatal("API must preserve the original source exactly")
+	for _, note := range snapshot.Notes {
+		response := get("/admin/api/note?" + url.Values{"path": {note.Path}}.Encode())
+		result := decodePageResponse[struct{ Source string }](t, response, 200)
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(note.Path)))
+		if err != nil || result.Source != string(raw) {
+			t.Fatalf("source mismatch for %q: %v", note.Path, err)
 		}
 	}
-	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest("GET", "/admin/api/graph", nil))
-	if w.Code != http.StatusOK || !json.Valid(w.Body.Bytes()) {
-		t.Fatal("real vault graph API failed")
+	graph := decodePageResponse[struct{ Nodes []struct{ Kind string } }](t, get("/admin/api/graph"), 200)
+	count := 0
+	for _, node := range graph.Nodes {
+		if node.Kind == "note" {
+			count++
+		}
 	}
-	t.Logf("real vault HTTP: %d note renders passed; raw Markdown preserved; graph endpoint passed", len(snapshot.Notes))
+	if count != len(snapshot.Notes) {
+		t.Fatalf("graph has %d notes, want %d", count, len(snapshot.Notes))
+	}
 }

@@ -98,18 +98,18 @@ func TestTestModeCopiesSourceWithoutChangingIt(t *testing.T) {
 	rt := testRuntime(t, source)
 	w := runtimeRequest(rt, "GET", "/install/api/state", nil, nil)
 	if !strings.Contains(w.Body.String(), source) {
-		t.Fatal("-vault source not suggested during test installation")
+		t.Fatal("-test-source not suggested during test installation")
 	}
 	installTestRuntime(t, rt, "existing", source)
-	if rt.app.VaultPath() == source || !strings.HasPrefix(rt.app.VaultPath(), rt.dir+string(filepath.Separator)) {
+	if rt.app.vault.Path == source || !strings.HasPrefix(rt.app.vault.Path, rt.dir+string(filepath.Separator)) {
 		t.Fatal("test runtime opened original directory")
 	}
-	cookie := runtimeLogin(t, rt, testPassword)
+	cookie := testSession(rt.app)
 	w = runtimeRequest(rt, "PUT", "/admin/api/note", cookie, noteInput{Path: "original.md", Source: "# Edited copy\n", Revision: vault.Revision([]byte(original))})
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	copyPath := rt.app.VaultPath()
+	copyPath := rt.app.vault.Path
 	for _, name := range []string{"photo.svg", "empty-folder"} {
 		if _, err := os.Stat(filepath.Join(copyPath, name)); err != nil {
 			t.Fatal("missing copied attachment/folder")
@@ -138,12 +138,12 @@ func TestTestGitPushesOnlyToDisposableRemote(t *testing.T) {
 	originalHead := gitCmd(t, source, "rev-parse", "HEAD")
 	rt := testRuntime(t, "")
 	installTestRuntime(t, rt, "existing", source)
-	copyPath := rt.app.VaultPath()
+	copyPath := rt.app.vault.Path
 	origin := gitCmd(t, copyPath, "remote", "get-url", "origin")
 	if !strings.HasPrefix(origin, rt.dir+string(filepath.Separator)) || origin == originalRemote {
 		t.Fatal("test retained original Git remote")
 	}
-	cookie := runtimeLogin(t, rt, testPassword)
+	cookie := testSession(rt.app)
 	w := runtimeRequest(rt, "PUT", "/admin/api/note", cookie, noteInput{Path: "note.md", Source: "# Disposable commit\n", Revision: vault.Revision([]byte("# Initial\n")), GitHead: gitCmd(t, copyPath, "rev-parse", "HEAD")})
 	var saved gitsync.Result
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || !saved.Synced {
@@ -201,7 +201,7 @@ func TestEndTestEndpointAndRegularRuntimeIsolation(t *testing.T) {
 	if w.Code != 401 {
 		t.Fatal("anonymous user stopped an installed test")
 	}
-	cookie := runtimeLogin(t, rt, testPassword)
+	cookie := testSession(rt.app)
 	r := httptest.NewRequest("POST", "/admin/api/test/stop", nil)
 	r.Header.Set("Sec-Fetch-Site", "cross-site")
 	r.AddCookie(cookie)

@@ -109,7 +109,7 @@
       </div>
     </section>
   </main>
-  <footer class="status-bar"><span><span class="status-dot"></span><span id="vault-count">读取中</span></span><span id="note-status">Markdown · UTF-8</span><span class="status-right"><svg><use href="#i-lock"/></svg><span id="access-mode">只读</span></span></footer>
+  <footer class="status-bar"><span><span class="status-dot"></span><span id="vault-count">读取中</span></span><span id="note-status">Markdown · UTF-8</span><span class="status-right" id="save-mode"></span></footer>
 </div>
 <dialog class="app-dialog" id="unsaved-dialog" aria-labelledby="unsaved-title"><form method="dialog"><h2 id="unsaved-title">有未保存的修改</h2><div class="dialog-actions"><button value="cancel" autofocus>继续编辑</button><button value="discard" class="discard-button">放弃修改</button><button value="save" class="save-button">保存并继续</button></div></form></dialog>
 <dialog class="app-dialog" id="new-note-dialog" aria-labelledby="new-note-title"><form method="dialog" id="new-note-form"><h2 id="new-note-title">新建笔记</h2><label for="new-note-path">文件路径</label><input id="new-note-path" placeholder="目录/笔记名称.md" required maxlength="1024" autocomplete="off"><p>目标文件夹需已存在。</p><div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="create" class="save-button">开始编写</button></div></form></dialog>

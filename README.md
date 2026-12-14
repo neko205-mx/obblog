@@ -1,94 +1,36 @@
 # OB Vault
 
-用 Go 写的 Obsidian 风格知识库 + 博客系统。
+用 Go 编写的个人 Markdown 知识库与博客。直接读写笔记目录，公开博客使用独立的发布副本。前端随程序一起编译，运行时不需要数据库或 Node.js。
 
-直接读取你的 Markdown 目录，不导入数据库，不需要 Node.js 或前端构建工具。所有页面资源都编译进一个二进制。
+> **开发阶段**：允许破坏性更新，不提供版本兼容或自动迁移。更新前备份知识库和数据目录。开发规则见 [AGENTS.md](AGENTS.md)。
 
-## 功能
+## 启动
 
-- 后台：文件树、标签页阅读、大纲、Markdown 编辑、实时预览、关系图谱、搜索
-- 博客：发布文章、归档页、标签分类、独立页面、可换主题
-- Git 同步、Web 安装向导、密码登录、在线更新
-- 数学公式（服务端转 MathML）、双链 `[[笔记]]`、附件预览
-
-## 运行
-
-需要 Go 1.25 或更新版本；用 Git 同步还需要系统已安装 Git。
+需要 Go 1.25+；同步仓库还需安装 Git。
 
 ```bash
 go run .
 ```
 
-打开 <http://127.0.0.1:8080/install>，设置管理员密码，然后选择知识库来源：
-
-- 克隆 GitHub 仓库
-- 连接服务器上已有的目录
-- 新建空知识库
-
-安装完成后从 <http://127.0.0.1:8080/admin/> 登录。`/` 是公开博客。
-
-编译成单文件：
+打开 [安装向导](http://127.0.0.1:8080/install)，设置管理员密码，选择已有目录、克隆 GitHub 仓库或新建空库。安装后进入[后台](http://127.0.0.1:8080/admin/)，根路径 `/` 是公开博客。
 
 ```bash
-go build -o bin/obblog .
-./bin/obblog
+go run . -test -test-source ./demo-vault  # 在临时副本中体验
+go build -o bin/obblog .                  # 编译单文件
+docker compose up -d --build              # 或使用 Docker 部署
 ```
-
-默认监听 `127.0.0.1:8080`，数据目录 `./data`，可用 `-addr`、`-data` 修改。
-
-### Docker / VPS
-
-项目自带 `compose.yaml`，用部署面板导入即可。镜像内含 Go 程序、Git 和 CA 证书，数据卷保存配置与笔记。详见 [安装说明](docs/installation.md)。
 
 ## 使用
 
-登录后台后，左下角齿轮进入「设置与工具」，六个标签：
+- 在文件树点 `+` 新建笔记，点铅笔编辑。`Ctrl/⌘+S` 保存，`Ctrl/⌘+K` 搜索路径。草稿只在当前页面中，图片上传后立即落盘。
+- 用 `[[笔记|别名]]` 跳转、`![[图片.png]]` 嵌入图片。同名笔记请写完整路径。关系图谱支持全库和 1–3 层局部视图，可按 `path:`、`tag:` 或 `#标签` 筛选。
+- `$E=mc^2$` 和 `$$...$$` 分别表示行内与块级公式，服务端渲染为 MathML。上下标同时出现时建议写成 `x^{2}_{i}`。
+- 在「内容管理」发布或下线文章；在「博客」编辑站点信息和独立页面；在「外观」切换主题。
 
-| 标签 | 作用 |
-| --- | --- |
-| 外观 | 博客主题色、深浅模式、切换主题 |
-| 常规 | 编辑器、图谱等开关 |
-| 博客 | 站点信息、独立页面（关于我、友链） |
-| Git 管理 | 检查远端、拉取、推送 |
-| 内容管理 | 文章列表、批量上下线、改发布时间、Typecho 导入 |
-| 系统设置 | 知识库目录、GitHub Token、密码、版本更新 |
+## 参考
 
-写笔记用文件树里的 `+` 新建，或打开笔记后点铅笔按钮。`Ctrl+S` 保存，`Ctrl+K` 搜索。
+- [部署、Git、备份与更新](docs/installation.md)
+- [文章、独立页面与 Typecho 导入](docs/publishing.md)
+- [主题安装和模板接口](docs/themes.md)
 
-发布：内容管理里选笔记开启「发布到博客」，文章拿到固定地址 `/posts/<ID>`。下线不删笔记，重新上线地址不变。
-
-## 文档
-
-- [安装](docs/installation.md) · [测试模式](docs/test-mode.md)
-- [发布与归档](docs/publishing.md) · [独立页面](docs/publishing.md) · [主题](docs/themes.md)
-- [编辑](docs/editing.md) · [关系图谱](docs/graph-compatibility.md) · [数学公式](docs/math.md)
-- [Git 与后台](docs/admin-git.md) · [更新机制](docs/updates.md)
-- [从 Typecho 导入](docs/typecho-web-import.md)
-
-## 目录结构
-
-```text
-main.go              启动与 HTTP 生命周期
-internal/vault/      目录扫描、读写、链接解析
-internal/markdown/   Markdown 渲染、双链、Front Matter
-internal/math/       LaTeX → MathML
-internal/graph/      关系索引
-internal/gitsync/    Git 校验、拉取、提交推送
-internal/publication/ 发布记录、文章副本、博客配置
-internal/updater/    Release 更新
-internal/web/        后台、API、内嵌前端
-docs/                详细文档
-tests/               客户端 JS 测试
-```
-
-## 测试
-
-```bash
-go test ./...
-go vet ./...
-node --test tests/*.test.mjs   # 可选，需要 Node.js
-```
-
-## 许可
-
-力布局库内嵌在 `force.js`，许可证见文件头与 `scripts/d3-license.txt`。
+图谱使用内嵌的 d3-force，见[第三方许可](scripts/d3-license.txt)。

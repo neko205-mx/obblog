@@ -164,13 +164,6 @@ func RenderWithOptions(raw []byte, from string, snapshot *vault.Snapshot, option
 	return result, nil
 }
 
-// WordCount computes the render count from Markdown without generating HTML.
-// Front matter and Obsidian comments do not contribute to this count.
-func WordCount(raw []byte) int {
-	source, _ := splitFrontmatter(normalize(raw))
-	return countWords(maskComments(source))
-}
-
 // Count CJK characters individually and runs of letters or digits as words.
 func countWords(source []byte) int {
 	words := 0
@@ -208,8 +201,27 @@ func newMarkdown(options ...goldmark.Option) goldmark.Markdown {
 	return goldmark.New(append(defaults, options...)...)
 }
 
+// Normalize only the parser input. The editor, revision and stored copy keep
+// the original bytes, including a BOM and any mixture of CRLF, CR and LF.
 func normalize(raw []byte) []byte {
-	return bytes.TrimPrefix(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n")), []byte{0xef, 0xbb, 0xbf})
+	raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+	first := bytes.IndexByte(raw, '\r')
+	if first < 0 {
+		return raw
+	}
+	out := make([]byte, first, len(raw))
+	copy(out, raw)
+	for i := first; i < len(raw); i++ {
+		if raw[i] != '\r' {
+			out = append(out, raw[i])
+			continue
+		}
+		out = append(out, '\n')
+		if i+1 < len(raw) && raw[i+1] == '\n' {
+			i++
+		}
+	}
+	return out
 }
 
 var wikiKind = ast.NewNodeKind("WikiLink")

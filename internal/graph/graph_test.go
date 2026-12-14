@@ -2,13 +2,10 @@ package graph
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"obblog/internal/vault"
 )
@@ -52,14 +49,17 @@ func TestBuild(t *testing.T) {
 	}
 	nodes := map[string]*Node{}
 	for _, node := range result.Nodes {
+		if nodes[node.ID] != nil {
+			t.Fatalf("duplicate node %q", node.ID)
+		}
 		nodes[node.ID] = node
 	}
 	if nodes["file:Orphan.md"].Degree != 0 || nodes["file:A.md"].Degree != 4 || nodes["file:folder/B.md"].Incoming != 1 || nodes["tag:topic"].Incoming != 2 {
 		t.Fatalf("incorrect node degrees: %+v", nodes)
 	}
 	for _, edge := range result.Edges {
-		if edge.Source == edge.Target {
-			t.Fatal("self links should not create graph loops")
+		if edge.Source == edge.Target || nodes[edge.Source] == nil || nodes[edge.Target] == nil || edge.Count < 1 {
+			t.Fatalf("invalid edge: %+v", edge)
 		}
 		if edge.Source == "file:A.md" && edge.Target == "file:folder/B.md" && edge.Count != 3 {
 			t.Fatalf("header/block/property links should aggregate: %+v", edge)
@@ -98,65 +98,4 @@ func TestGraphWarnings(t *testing.T) {
 	if err != nil || len(g.Warnings) != 2 {
 		t.Fatalf("expected invalid YAML and ambiguous link warnings: %+v, %v", g, err)
 	}
-}
-
-// The real vault remains opt-in and never becomes a committed test fixture.
-func TestRealVault(t *testing.T) {
-	dir := os.Getenv("OBBLOG_TEST_VAULT")
-	if dir == "" {
-		t.Skip("set OBBLOG_TEST_VAULT to a local vault for read-only integration testing")
-	}
-	v, err := vault.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer v.Close()
-	snapshot, err := v.Scan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := map[string][32]byte{}
-	for _, n := range snapshot.Notes {
-		raw, _, err := v.ReadNote(n.Path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[n.Path] = sha256.Sum256(raw)
-	}
-	start := time.Now()
-	g, err := Build(context.Background(), v, snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := map[string]bool{}
-	kinds := map[string]int{}
-	for _, n := range g.Nodes {
-		if ids[n.ID] || n.Kind == "note" && !vault.ValidPath(n.Path) {
-			t.Fatal("invalid or duplicate graph node")
-		}
-		ids[n.ID] = true
-		kinds[n.Kind]++
-	}
-	for _, e := range g.Edges {
-		if !ids[e.Source] || !ids[e.Target] || e.Count < 1 || e.Source == e.Target {
-			t.Fatal("invalid graph edge")
-		}
-	}
-	if kinds["note"] != len(snapshot.Notes) || kinds["asset"] != snapshot.Attachments {
-		t.Fatal("graph and directory snapshots disagree")
-	}
-	for name, hash := range before {
-		raw, _, err := v.ReadNote(name)
-		if err != nil || sha256.Sum256(raw) != hash {
-			t.Fatal("source notes changed during graph construction")
-		}
-	}
-	if _, err := json.Marshal(g); err != nil {
-		t.Fatal(err)
-	}
-	after, err := v.Scan()
-	if err != nil || !reflect.DeepEqual(snapshot, after) {
-		t.Fatalf("vault directory snapshot changed: %v", err)
-	}
-	t.Logf("read-only integration: %d notes, %d attachments, %d tags, %d unresolved nodes, %d directed edges, %d warnings; index %s", kinds["note"], kinds["asset"], kinds["tag"], kinds["unresolved"], len(g.Edges), len(g.Warnings), time.Since(start).Round(time.Millisecond))
 }

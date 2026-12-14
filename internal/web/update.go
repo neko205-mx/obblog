@@ -14,17 +14,13 @@ import (
 
 // updateInstall downloads, verifies and stages a release. Restarting is a
 // separate call so a failed restart does not read as a failed download.
-//
-// Installing is always explicit: the auto-install preference only decides
-// whether the panel offers the button prominently, never whether this runs on
-// its own.
 func (a *App) updateInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		fail(w, http.StatusMethodNotAllowed, "方法不允许")
 		return
 	}
 	if !a.updateInstallEnabled() {
-		fail(w, http.StatusConflict, "当前部署不支持自动更新")
+		fail(w, http.StatusConflict, "当前运行模式不支持安装更新")
 		return
 	}
 
@@ -63,40 +59,21 @@ func (a *App) updateInstall(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"ok": true, "version": release.Tag, "path": path, "restartRequired": true})
 }
 
-// updateDir is where a staged binary lives. The container entrypoint prefers
-// this path, so a restart picks up the new build without a new image.
-// updateDir is where a staged binary lives. It follows the data directory so
-// the file lands on the same volume that survives a container rebuild; a fixed
-// /data path would silently write to the container layer when -data points
-// somewhere else.
-func (a *App) updateDir() string {
-	if dir := os.Getenv("OBBLOG_UPDATE_DIR"); dir != "" {
-		return dir
-	}
-	if a.dataDir != "" {
-		return filepath.Join(a.dataDir, "bin")
-	}
-	return "/data/bin"
-}
+// The launcher and the installer share the same data volume.
+func (a *App) updateDir() string { return filepath.Join(a.dataDir, "bin") }
 
-// updateInstallEnabled reports whether this process may replace itself. The
-// disposable test runtime must not, and neither should a build that cannot
-// write to the data directory.
 func (a *App) updateInstallEnabled() bool {
-	if a.testMode || a.publications == nil {
-		return false
-	}
-	return true
+	return !a.testMode && a.vault != nil && a.dataDir != ""
 }
 
 // updateRestart replaces the current process with the staged binary.
-//
-// syscall.Exec keeps the PID, so the container is not recreated and the health
-// check keeps reporting. The caller must have already staged and verified the
-// file; this only exchanges the process image.
 func (a *App) updateRestart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		fail(w, http.StatusMethodNotAllowed, "方法不允许")
+		return
+	}
+	if !a.updateInstallEnabled() {
+		fail(w, http.StatusConflict, "当前运行模式不支持安装更新")
 		return
 	}
 	path := updateBinaryPath(a.updateDir())
@@ -110,14 +87,7 @@ func (a *App) updateRestart(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "无法定位当前程序")
 		return
 	}
-	args := os.Args
-	// A process started through a launcher keeps that argv[0]; replacing the
-	// image with the staged path avoids reopening the old binary.
-	if len(args) > 0 {
-		args[0] = path
-	} else {
-		args = []string{path}
-	}
+	args := append([]string{path}, os.Args[1:]...)
 	env := os.Environ()
 
 	respond(w, map[string]any{"ok": true, "restarting": true})
@@ -137,7 +107,7 @@ func (a *App) updateRestart(w http.ResponseWriter, r *http.Request) {
 
 // updateBinaryPath returns the staged binary if it looks runnable.
 func updateBinaryPath(dir string) string {
-	path := dir + "/obblog"
+	path := filepath.Join(dir, "obblog")
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
 		return ""

@@ -25,7 +25,7 @@ INSERT INTO blog_metas (mid,name,slug,type) VALUES (1,'Go','go','tag'), (2,'æŠ€æ
 INSERT INTO blog_relationships (cid,mid) VALUES (42,1),(42,2),(42,3);
 `
 
-func typechoRequest(t *testing.T, h http.Handler, endpoint, sql, checksum, origin string) *httptest.ResponseRecorder {
+func typechoRequest(t *testing.T, h http.Handler, endpoint, sql, checksum, origin string, sites ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
@@ -35,6 +35,11 @@ func typechoRequest(t *testing.T, h http.Handler, endpoint, sql, checksum, origi
 	}
 	if _, err := file.Write([]byte(sql)); err != nil {
 		t.Fatal(err)
+	}
+	for _, site := range sites {
+		if err := form.WriteField("site", site); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if checksum != "" {
 		if err := form.WriteField("checksum", checksum); err != nil {
@@ -103,7 +108,7 @@ func TestTypechoUploadPublishesOnlyEligiblePostsAndPreservesDate(t *testing.T) {
 	if already.Summary.Existing != 2 || already.Summary.Ready != 0 || already.Posts[0].URL != applied.Posts[0].URL {
 		t.Fatalf("reimport changes publication: %+v", already)
 	}
-	if _, err := a.publications.Set(a.vault, "typecho/42.md", false, nil, ""); err != nil {
+	if _, err := a.publications.Set(a.vault, "typecho/42.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	withdrawn := decodePageResponse[typechoImportPlan](t, typechoRequest(t, h, typechoEndpoint+"/preview", sampleTypechoSQL, "", ""), 200)
@@ -112,7 +117,7 @@ func TestTypechoUploadPublishesOnlyEligiblePostsAndPreservesDate(t *testing.T) {
 	}
 }
 
-func TestTypechoImportGuardsExistingFilesAndReadonlyVault(t *testing.T) {
+func TestTypechoImportRejectsSymlinkDirectory(t *testing.T) {
 	a, dir, _ := publishFixture(t)
 	h := testHandler(t, a)
 	outside := t.TempDir()
@@ -129,10 +134,7 @@ func TestTypechoImportGuardsExistingFilesAndReadonlyVault(t *testing.T) {
 	if matches, err := os.ReadDir(outside); err != nil || len(matches) != 0 {
 		t.Fatal("wrote outside migration directory", err)
 	}
-	a.writable = false
-	if w := typechoRequest(t, h, typechoEndpoint+"/apply", sampleTypechoSQL, p.Checksum, ""); w.Code != 403 {
-		t.Fatal("read-only import accepted", w.Code)
-	}
+
 }
 
 func TestTypechoGitImportPushesOneBatch(t *testing.T) {

@@ -22,9 +22,8 @@ type fixture struct {
 	dir     string
 }
 
-func newFixture(t *testing.T, mutate func(*fixture)) *fixture {
+func newFixture(t *testing.T, binary []byte) *fixture {
 	t.Helper()
-	binary := fakeELF(t)
 	sum := sha256.Sum256(binary)
 	sums := []byte(hex.EncodeToString(sum[:]) + "  " + AssetName() + "\n")
 
@@ -41,9 +40,6 @@ func newFixture(t *testing.T, mutate func(*fixture)) *fixture {
 		BinaryURL:    f.server.URL + "/binary",
 		BinaryName:   AssetName(),
 		ChecksumsURL: f.server.URL + "/sums",
-	}
-	if mutate != nil {
-		mutate(f)
 	}
 	return f
 }
@@ -77,7 +73,7 @@ func fakeELF(t *testing.T) []byte {
 }
 
 func TestInstallStagesVerifiedBinary(t *testing.T) {
-	f := newFixture(t, nil)
+	f := newFixture(t, fakeELF(t))
 	path, err := f.installer().Install(context.Background(), f.release)
 	if err != nil {
 		t.Fatalf("install: %v", err)
@@ -105,7 +101,7 @@ func TestInstallStagesVerifiedBinary(t *testing.T) {
 // A binary that does not match the published digest must be rejected and
 // nothing may be staged.
 func TestInstallRejectsChecksumMismatch(t *testing.T) {
-	f := newFixture(t, nil)
+	f := newFixture(t, fakeELF(t))
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("not the signed content"))
 	}))
@@ -124,62 +120,33 @@ func TestInstallRejectsChecksumMismatch(t *testing.T) {
 
 // A release missing its checksum file cannot be verified at all.
 func TestInstallRequiresChecksums(t *testing.T) {
-	f := newFixture(t, nil)
+	f := newFixture(t, fakeELF(t))
 	f.release.ChecksumsURL = ""
 	if _, err := f.installer().Install(context.Background(), f.release); err == nil {
 		t.Fatal("a release without checksums must be rejected")
 	}
 }
 
-func TestInstallRejectsWrongArchitecture(t *testing.T) {
-	f := newFixture(t, nil)
-	// A well-formed ELF header for a foreign machine.
-	foreign := make([]byte, 64)
-	copy(foreign, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0})
-	binary.LittleEndian.PutUint16(foreign[16:], 2)    // ET_EXEC
-	binary.LittleEndian.PutUint32(foreign[20:], 1)    // EV_CURRENT
-	binary.LittleEndian.PutUint16(foreign[52:], 64)   // e_ehsize
-	binary.LittleEndian.PutUint16(foreign[54:], 56)   // e_phentsize
-	binary.LittleEndian.PutUint16(foreign[58:], 64)   // e_shentsize
-	binary.LittleEndian.PutUint16(foreign[18:], 0x08) // EM_MIPS, never our target
-	sum := sha256.Sum256(foreign)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) { w.Write(foreign) })
-	mux.HandleFunc("/s", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(hex.EncodeToString(sum[:]) + "  " + AssetName() + "\n"))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	f.release.BinaryURL = srv.URL + "/b"
-	f.release.ChecksumsURL = srv.URL + "/s"
-	installer := &Installer{Dir: f.dir, Client: srv.Client()}
-
-	if _, err := installer.Install(context.Background(), f.release); err == nil {
-		t.Fatal("wrong architecture must be rejected")
-	} else if !strings.Contains(err.Error(), "架构") {
-		t.Errorf("error should mention architecture: %v", err)
-	}
-}
-
-func TestInstallRejectsNonELF(t *testing.T) {
-	f := newFixture(t, nil)
-	junk := []byte("#!/bin/sh\necho hi\n")
-	sum := sha256.Sum256(junk)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/j", func(w http.ResponseWriter, r *http.Request) { w.Write(junk) })
-	mux.HandleFunc("/s", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(hex.EncodeToString(sum[:]) + "  " + AssetName() + "\n"))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	installer := &Installer{Dir: f.dir, Client: srv.Client()}
-	release := &Release{Tag: "v2.0.0", BinaryURL: srv.URL + "/j", BinaryName: AssetName(), ChecksumsURL: srv.URL + "/s"}
-	if _, err := installer.Install(context.Background(), release); err == nil {
-		t.Fatal("a script must not be accepted as a binary")
+func TestInstallRejectsInvalidBinary(t *testing.T) {
+	foreign := fakeELF(t)
+	binary.LittleEndian.PutUint16(foreign[18:], 0x08) // EM_MIPS
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+		reason  string
+	}{
+		{"foreign ELF", foreign, "架构"},
+		{"not ELF", []byte("not an executable"), "可执行文件"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, tc.payload)
+			if _, err := f.installer().Install(t.Context(), f.release); err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("expected %s error, got %v", tc.reason, err)
+			}
+			if entries, err := os.ReadDir(f.dir); err != nil || len(entries) != 0 {
+				t.Fatalf("failed install left files: %v (%v)", entries, err)
+			}
+		})
 	}
 }
 

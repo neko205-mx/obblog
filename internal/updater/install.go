@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -211,13 +210,3 @@ func verifyExecutable(name string) error {
 	}
 	return nil
 }
-
-// installMu serializes installs so two clicks cannot stage the same file.
-var installMu sync.Mutex
-
-// LockInstall is exported for callers that need to hold the lock across a
-// larger operation, such as staging plus restart.
-func LockInstall() { installMu.Lock() }
-
-// UnlockInstall releases the lock taken by LockInstall.
-func UnlockInstall() { installMu.Unlock() }

@@ -25,6 +25,7 @@ export class NoteEditor {
     this.textarea.addEventListener("scroll", () => { $("editor-lines").scrollTop = this.textarea.scrollTop; });
     this.textarea.addEventListener("keydown", (event) => this.keydown(event));
     this.textarea.addEventListener("click", () => this.suggestions());
+    this.textarea.addEventListener("selectionchange", () => this.dismissStaleCompletion());
     this.textarea.addEventListener("compositionstart", () => { this.composing = true; this.hideSuggestions(); });
     this.textarea.addEventListener("compositionend", () => { this.composing = false; this.input(); });
     if (!page) {
@@ -344,11 +345,23 @@ export class NoteEditor {
     this.textarea.removeAttribute("aria-activedescendant");
   }
 
+  // Selection changes can be delivered after the next keydown or a candidate click.
+  // Never combine a previous token's start with the textarea's current caret.
+  dismissStaleCompletion() {
+    if (!this.completion) return;
+    const { start, end, token } = this.completion;
+    const area = this.textarea;
+    if (!this.active || this.composing || area.readOnly || area.selectionStart !== end || area.selectionEnd !== end || area.value.slice(start, end) !== token) {
+      this.hideSuggestions();
+    }
+  }
+
   suggestions() {
-    if (this.composing || this.textarea.selectionStart !== this.textarea.selectionEnd) { this.hideSuggestions(); return; }
-    this.completion = wikiSuggestions(this.textarea.value, this.textarea.selectionStart, this.notes());
-    if (!this.completion) { this.hideSuggestions(); return; }
-    this.completion.index = 0;
+    if (this.composing || this.textarea.readOnly || this.textarea.selectionStart !== this.textarea.selectionEnd) { this.hideSuggestions(); return; }
+    const completion = wikiSuggestions(this.textarea.value, this.textarea.selectionStart, this.notes());
+    if (!completion) { this.hideSuggestions(); return; }
+    this.completion = completion;
+    completion.index = 0;
     const list = $("wiki-completions");
     list.replaceChildren();
     for (const [index, item] of this.completion.items.entries()) {
@@ -358,7 +371,7 @@ export class NoteEditor {
       button.setAttribute("role", "option");
       button.id = `wiki-option-${index}`;
       button.onmousedown = (event) => event.preventDefault();
-      button.onclick = () => this.complete(index);
+      button.onclick = () => { if (this.completion === completion) this.complete(index); };
       list.append(button);
     }
     list.hidden = false;
@@ -371,11 +384,12 @@ export class NoteEditor {
   }
 
   complete(index) {
+    this.dismissStaleCompletion();
     const completion = this.completion;
     if (!completion) return;
-    const cursor = this.textarea.selectionStart;
-    const close = this.textarea.value.slice(cursor, cursor + 2) === "]]" ? cursor + 2 : cursor;
-    this.textarea.setRangeText(`[[${completion.items[index].insert}]]`, completion.start, close, "end");
+    const { start, end } = completion;
+    const close = this.textarea.value.startsWith("]]", end) ? end + 2 : end;
+    this.textarea.setRangeText(`[[${completion.items[index].insert}]]`, start, close, "end");
     this.textarea.focus();
     this.input();
     this.hideSuggestions();
@@ -401,7 +415,9 @@ export class NoteEditor {
   keydown(event) {
     if (event.isComposing || this.composing) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); this.save(); return; }
-    if (this.completion && ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key)) {
+    this.dismissStaleCompletion();
+    const modified = event.shiftKey || event.ctrlKey || event.metaKey || event.altKey;
+    if (this.completion && !modified && ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key)) {
       event.preventDefault();
       if (event.key === "Escape") this.hideSuggestions();
       else if (event.key === "Enter" || event.key === "Tab") this.complete(this.completion.index);

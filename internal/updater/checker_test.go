@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -51,7 +52,7 @@ func withVersion(t *testing.T, value string) {
 
 func TestStatusReportsUpgrade(t *testing.T) {
 	withVersion(t, "v1.0.0")
-	want := AssetName()
+	want := "obblog-" + runtime.GOOS + "-" + runtime.GOARCH
 	checker := releaseServer(t, 200, releaseJSON("v1.1.0", want, "SHA256SUMS"))
 
 	status := checker.Status(context.Background())
@@ -71,8 +72,8 @@ func TestStatusReportsUpgrade(t *testing.T) {
 
 func TestStatusIgnoresSameOrOlder(t *testing.T) {
 	want := AssetName()
+	withVersion(t, "v1.0.0")
 	for _, tag := range []string{"v1.0.0", "v0.9.0"} {
-		withVersion(t, "v1.0.0")
 		checker := releaseServer(t, 200, releaseJSON(tag, want, "SHA256SUMS"))
 		status := checker.Status(context.Background())
 		if status.Available {
@@ -131,24 +132,5 @@ func TestStatusHandlesUnreachableServer(t *testing.T) {
 	}
 	if !strings.Contains(status.Error, "无法连接") {
 		t.Errorf("error = %q", status.Error)
-	}
-}
-
-// A dev build has no comparable version, so it should accept any release.
-func TestStatusAllowsDevBuildToUpgrade(t *testing.T) {
-	withVersion(t, "dev")
-	checker := releaseServer(t, 200, releaseJSON("v1.0.0", AssetName(), "SHA256SUMS"))
-	if status := checker.Status(context.Background()); !status.Available {
-		t.Fatalf("dev build should see v1.0.0 as an upgrade: %+v", status)
-	}
-}
-
-func TestAssetNameMatchesPlatform(t *testing.T) {
-	name := AssetName()
-	if !strings.HasPrefix(name, "obblog-") {
-		t.Errorf("unexpected asset name: %s", name)
-	}
-	if !strings.Contains(name, "-linux-") && !strings.Contains(name, "-darwin-") && !strings.Contains(name, "-windows-") {
-		t.Errorf("asset name should embed the OS: %s", name)
 	}
 }

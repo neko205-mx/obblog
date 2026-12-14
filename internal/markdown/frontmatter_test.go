@@ -94,13 +94,10 @@ func TestPublicationFrontMatterDates(t *testing.T) {
 	}
 }
 
-func TestWordCountMatchesRender(t *testing.T) {
+func TestRenderedWordCountExcludesPropertiesAndComments(t *testing.T) {
 	raw := []byte("\ufeff---\r\ntitle: Not counted\r\n---\r\nGo 和中文\r\n\r\n%% private %%")
 	result, err := Render(raw, "article.md", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count := WordCount(raw); count != result.Words || count != 4 {
-		t.Fatalf("count=%d render=%d", count, result.Words)
+	if err != nil || result.Words != 4 {
+		t.Fatalf("expected four visible words, got %+v, %v", result, err)
 	}
 }

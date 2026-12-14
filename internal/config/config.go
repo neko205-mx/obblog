@@ -1,8 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,11 +13,14 @@ import (
 	"obblog/internal/gitsync"
 )
 
+const Version = 2
+const maxConfigSize = 64 << 10
+
 type Config struct {
 	Version int    `json:"version"`
 	Vault   string `json:"vault"`
-	// Retained for older configuration files; managed features are now automatic.
-	Writable     bool                `json:"writable"`
+	// Git records an active checkout. A missing repository must enter recovery,
+	// not silently switch the vault to local saves.
 	Git          bool                `json:"git"`
 	SecureCookie bool                `json:"secureCookie"`
 	PasswordHash string              `json:"passwordHash"`
@@ -36,25 +41,51 @@ func Load(dir string) (*Config, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var c Config
-	d := json.NewDecoder(io.LimitReader(f, 65537))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&c); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(f, maxConfigSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxConfigSize {
+		return nil, errors.New("配置文件超出大小限制")
+	}
+	// Check the version before strict field decoding: old files may contain
+	// removed fields, and must be reported as unsupported rather than corrupt.
+	var header struct {
+		Version      int   `json:"version"`
+		Git          *bool `json:"git"`
+		SecureCookie *bool `json:"secureCookie"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
 		return nil, errors.New("配置文件损坏，请恢复备份")
 	}
-	var extra any
-	if d.Decode(&extra) != io.EOF || c.Version != 1 || !filepath.IsAbs(c.Vault) || !account.Valid(c.PasswordHash) {
+	if header.Version != Version {
+		return nil, fmt.Errorf("不支持的配置版本 %d，仅支持版本 %d", header.Version, Version)
+	}
+	var c Config
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&c); err != nil || header.Git == nil || header.SecureCookie == nil || !c.valid() {
 		return nil, errors.New("配置文件无效")
 	}
 	return &c, nil
 }
 
+func (c *Config) valid() bool {
+	return c != nil && c.Version == Version && filepath.IsAbs(c.Vault) && account.Valid(c.PasswordHash)
+}
+
 // First install uses an exclusive hard link; subsequent changes use atomic
 // replacement. A failed write leaves the previous configuration intact.
 func Save(dir string, c *Config, initial bool) error {
+	if !c.valid() {
+		return errors.New("配置无效")
+	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
+	}
+	if len(b)+1 > maxConfigSize {
+		return errors.New("配置文件超出大小限制")
 	}
 	f, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {

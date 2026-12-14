@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,7 @@ import (
 const maxTypechoSQL = 32 << 20
 
 var errTypechoUpload = errors.New("请上传一份 UTF-8 的 .sql 文件")
+var errTypechoSite = errors.New("来源标识应为 1 至 48 位小写字母、数字、下划线或连字符，以字母或数字开头")
 
 type typechoImportRow struct {
 	ID          int64     `json:"id"`
@@ -55,57 +57,73 @@ type typechoImportPlan struct {
 	Message        string               `json:"message,omitempty"`
 }
 
-func readTypechoUpload(w http.ResponseWriter, r *http.Request, apply bool) ([]byte, string, error) {
+type typechoUpload struct {
+	raw            []byte
+	checksum, site string
+}
+
+func readTypechoUpload(w http.ResponseWriter, r *http.Request, apply bool) (typechoUpload, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxTypechoSQL+(64<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
-		return nil, "", errTypechoUpload
+		return typechoUpload{}, errTypechoUpload
 	}
-	var raw []byte
-	var checksum string
-	for seenFile, seenChecksum := false, false; ; {
+	var upload typechoUpload
+	var seenFile, seenChecksum, seenSite bool
+	for {
 		part, err := reader.NextPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, "", err
+			return typechoUpload{}, err
 		}
 		switch part.FormName() {
 		case "file":
 			if seenFile || !strings.EqualFold(path.Ext(part.FileName()), ".sql") {
-				return nil, "", errTypechoUpload
+				return typechoUpload{}, errTypechoUpload
 			}
 			seenFile = true
-			raw, err = io.ReadAll(io.LimitReader(part, maxTypechoSQL+1))
-			if len(raw) > maxTypechoSQL {
-				return nil, "", &http.MaxBytesError{Limit: maxTypechoSQL}
+			upload.raw, err = io.ReadAll(io.LimitReader(part, maxTypechoSQL+1))
+			if len(upload.raw) > maxTypechoSQL {
+				return typechoUpload{}, &http.MaxBytesError{Limit: maxTypechoSQL}
+			}
+		case "site":
+			if seenSite || part.FileName() != "" {
+				return typechoUpload{}, errTypechoUpload
+			}
+			seenSite = true
+			var value []byte
+			value, err = io.ReadAll(io.LimitReader(part, 49))
+			upload.site = string(value)
+			if !publication.ValidTypechoSite(upload.site) {
+				return typechoUpload{}, errTypechoSite
 			}
 		case "checksum":
 			if !apply || seenChecksum || part.FileName() != "" {
-				return nil, "", errTypechoUpload
+				return typechoUpload{}, errTypechoUpload
 			}
 			seenChecksum = true
 			var value []byte
 			value, err = io.ReadAll(io.LimitReader(part, 2*sha256.Size+1))
-			checksum = string(value)
-			if err == nil && !vault.ValidRevision(checksum) {
-				return nil, "", errTypechoUpload
+			upload.checksum = string(value)
+			if err == nil && !vault.ValidRevision(upload.checksum) {
+				return typechoUpload{}, errTypechoUpload
 			}
 		default:
-			return nil, "", errTypechoUpload
+			return typechoUpload{}, errTypechoUpload
 		}
 		if err != nil {
-			return nil, "", err
+			return typechoUpload{}, err
 		}
 		if err := part.Close(); err != nil {
-			return nil, "", err
+			return typechoUpload{}, err
 		}
 	}
-	if len(raw) == 0 || apply && checksum == "" {
-		return nil, "", errTypechoUpload
+	if len(upload.raw) == 0 || apply && upload.checksum == "" {
+		return typechoUpload{}, errTypechoUpload
 	}
-	return raw, checksum, nil
+	return upload, nil
 }
 
 func importLabels(start []string, values []string, tags bool) []string {
@@ -145,7 +163,7 @@ func makeTypechoNote(post typecho.Post, tags, categories []string) ([]byte, erro
 	return bytes.Join([][]byte{[]byte("---\n"), header, []byte("---\n\n"), []byte(post.Markdown)}, nil), nil
 }
 
-func (a *App) planTypechoImport(raw []byte, backup typecho.Backup) (typechoImportPlan, error) {
+func (a *App) planTypechoImport(upload typechoUpload, backup typecho.Backup) (typechoImportPlan, error) {
 	plan := typechoImportPlan{Posts: []typechoImportRow{}, SkippedReasons: backup.Skipped}
 	if plan.SkippedReasons == nil {
 		plan.SkippedReasons = map[string]int{}
@@ -157,17 +175,24 @@ func (a *App) planTypechoImport(raw []byte, backup typecho.Backup) (typechoImpor
 		plan.Blocked = "知识库根目录的 typecho 不是可用目录，或没有访问权限"
 	}
 	published := a.publications.Snapshot()
+	byID, err := publication.TypechoArticles(published, upload.site)
+	if err != nil {
+		plan.Blocked = err.Error()
+	}
 	hash := sha256.New()
 	// Include the anticipated target states and import dates. A file that
 	// became eligible (for example a future post) requires another preview.
-	fmt.Fprintf(hash, "%x\n", sha256.Sum256(raw))
+	fmt.Fprintf(hash, "%x:%s\n", sha256.Sum256(upload.raw), upload.site)
 	for _, post := range backup.Posts {
 		row := typechoImportRow{
 			ID: post.ID, Title: post.Title, Slug: post.Slug, PublishedAt: post.PublishedAt,
-			Path: fmt.Sprintf("typecho/%d.md", post.ID), Tags: importLabels([]string{"typecho"}, post.Tags, true),
+			Path: publication.TypechoPath(upload.site, post.ID), Tags: importLabels([]string{"typecho"}, post.Tags, true),
 			Categories: importLabels(nil, post.Categories, false), Status: "ready",
 		}
-		var err error
+		old := byID[post.ID]
+		if old != nil {
+			row.Path = old.Path
+		}
 		row.source, err = makeTypechoNote(post, row.Tags, row.Categories)
 		if err != nil {
 			return typechoImportPlan{}, err
@@ -188,8 +213,8 @@ func (a *App) planTypechoImport(raw []byte, backup typecho.Backup) (typechoImpor
 					row.Status = "conflict"
 				}
 			}
-			if old := published[row.Path]; old != nil {
-				if row.Status == "ready" && row.exists && old.Enabled && old.PublishedAt.Equal(post.PublishedAt) && old.Source == string(row.source) {
+			if record := published[row.Path]; record != nil {
+				if record == old && row.Status == "ready" && row.exists && old.Enabled && old.PublishedAt.Equal(post.PublishedAt) && old.Source == string(row.source) {
 					row.Status, row.URL = "existing", publication.URL(old.ID)
 				} else {
 					row.Status = "conflict"
@@ -206,11 +231,37 @@ func (a *App) planTypechoImport(raw []byte, backup typecho.Backup) (typechoImpor
 		case "conflict":
 			plan.Summary.Conflicts++
 		}
-		fmt.Fprintf(hash, "%d:%s:%t:%s\n", row.ID, row.Status, row.exists, row.URL)
+		fmt.Fprintf(hash, "%d:%q:%s:%t:%s\n", row.ID, row.Path, row.Status, row.exists, row.URL)
 		plan.Posts = append(plan.Posts, row)
 	}
 	plan.Checksum = hex.EncodeToString(hash.Sum(nil))
 	return plan, nil
+}
+
+// Moving the common Git watermark past an unprocessed rename would lose the
+// article's URL. Require the regular refresh first; importing may not refresh
+// or change unrelated posts implicitly.
+func (a *App) checkImportBase(ctx context.Context, head string) error {
+	before := a.publications.Head()
+	if head == "" {
+		return errors.New("无法确认当前 Git 版本")
+	}
+	if before == "" || before == head {
+		return nil
+	}
+	renames, err := a.git.Renames(ctx, before, head)
+	if err != nil {
+		return errors.New("无法核对 Git 重命名，请先更新已发布文章")
+	}
+	if len(renames) > 0 {
+		records := a.publications.Snapshot()
+		for old := range renames {
+			if records[old] != nil {
+				return errors.New("有尚未同步的文章重命名，请先更新已发布文章，再重新预览")
+			}
+		}
+	}
+	return nil
 }
 
 func (a *App) previewTypechoImport(w http.ResponseWriter, r *http.Request) {
@@ -219,44 +270,41 @@ func (a *App) previewTypechoImport(w http.ResponseWriter, r *http.Request) {
 func (a *App) applyTypechoImport(w http.ResponseWriter, r *http.Request) { a.typechoImport(w, r, true) }
 
 func (a *App) typechoImport(w http.ResponseWriter, r *http.Request, apply bool) {
-	if apply && !a.writable {
-		fail(w, 403, "知识库为只读模式，不能导入")
-		return
-	}
-	raw, expected, err := readTypechoUpload(w, r, apply)
+	upload, err := readTypechoUpload(w, r, apply)
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
 			fail(w, 413, "SQL 文件不能超过 32 MiB")
+		} else if errors.Is(err, errTypechoSite) {
+			fail(w, 400, errTypechoSite.Error())
 		} else {
 			fail(w, 400, errTypechoUpload.Error())
 		}
 		return
 	}
-	backup, err := typecho.Parse(raw, time.Now())
+	backup, err := typecho.Parse(upload.raw, time.Now())
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	plan, err := a.planTypechoImport(raw, backup)
+	plan, err := a.planTypechoImport(upload, backup)
 	if err != nil {
 		fail(w, 500, "无法生成导入预览")
 		return
-	}
-	if !a.writable {
-		plan.Blocked = "知识库为只读模式，不能导入"
 	}
 	if !apply {
 		if plan.Blocked == "" && plan.Summary.Ready > 0 && a.git != nil {
 			status := a.git.Status(r.Context())
 			if !status.CanWrite {
 				plan.Blocked = status.Message
+			} else if err := a.checkImportBase(r.Context(), status.Head); err != nil {
+				plan.Blocked = err.Error()
 			}
 		}
 		respond(w, plan)
 		return
 	}
-	if plan.Checksum != expected {
+	if plan.Checksum != upload.checksum {
 		fail(w, 409, "备份或导入目标已发生变化，请重新预览")
 		return
 	}
@@ -281,7 +329,7 @@ func (a *App) typechoImport(w http.ResponseWriter, r *http.Request, apply bool) 
 		if !row.exists {
 			newPaths = append(newPaths, row.Path)
 		}
-		jobs = append(jobs, publication.ImportNote{Path: row.Path, Revision: vault.Revision(row.source), PublishedAt: row.PublishedAt})
+		jobs = append(jobs, publication.ImportNote{ID: row.ID, Path: row.Path, Revision: vault.Revision(row.source), PublishedAt: row.PublishedAt})
 	}
 	write := func() error {
 		if len(newPaths) == 0 {
@@ -304,7 +352,9 @@ func (a *App) typechoImport(w http.ResponseWriter, r *http.Request, apply bool) 
 		return nil
 	}
 	if a.git != nil {
-		err = a.git.ImportNotes(r.Context(), newPaths, write)
+		if err = a.checkImportBase(r.Context(), a.git.Head(r.Context())); err == nil {
+			err = a.git.ImportNotes(r.Context(), newPaths, write)
+		}
 	} else {
 		err = write()
 	}
@@ -312,7 +362,17 @@ func (a *App) typechoImport(w http.ResponseWriter, r *http.Request, apply bool) 
 		fail(w, 409, err.Error())
 		return
 	}
-	created, err := a.publications.ImportExternalNotes(a.vault, jobs)
+	head, ok := a.publicationCurrent(w, r)
+	if !ok {
+		return
+	}
+	if a.git != nil {
+		if err := a.checkImportBase(r.Context(), head); err != nil {
+			fail(w, 409, err.Error())
+			return
+		}
+	}
+	created, err := a.publications.ImportExternalNotes(a.vault, upload.site, jobs, head)
 	if err != nil {
 		if errors.Is(err, vault.ErrConflict) || errors.Is(err, fs.ErrNotExist) {
 			fail(w, 409, "导入笔记已变化，未公开发布；请重新预览")

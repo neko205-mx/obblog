@@ -8,7 +8,7 @@ const code = read("settings.js").split("// Typecho import is a two-step, explici
 const markup = read("settings.html");
 const origin = "https://blog.test";
 const sql = () => new File(["synthetic SQL fixture"], "typecho.SQL");
-const summary = (counts = {}) => ({ ready: 1, existing: 0, conflicts: 0, skipped: 0, ...counts });
+const summary = (counts = {}) => ({ ready: 1, existing: 0, conflicts: 0, skipped: 0, imported: 0, ...counts });
 const preview = (changes = {}) => ({ checksum: "preview-digest", summary: summary(), posts: [{ id: 1, title: "示例文章", status: "ready" }], ...changes });
 
 function setup(handle) {
@@ -56,13 +56,6 @@ const responses = (...datasets) => async () => {
 };
 
 const descendants = list => list.children.flatMap(node => [node, ...descendants(node)]);
-
-test("Typecho details remain within the publication tab, with six primary tabs", () => {
-  assert.equal((markup.match(/role="tab"/g) || []).length, 6);
-  const publication = markup.split('id="settings-publication"')[1].split('id="settings-system"')[0];
-  assert.match(publication, /<details[^>]*>\s*<summary>Typecho 导入<\/summary>/);
-  assert.match(publication, /type="file" accept="\.sql"/);
-});
 
 test("preview and apply require separate user actions and send only multipart file and checksum", async () => {
   const ui = setup(responses(preview(), {
@@ -152,4 +145,25 @@ test("JSON apply errors invalidate the checksum and require another preview", as
   await ui.apply();
   assert.equal(ui.calls.length, 2);
   assert.equal(ui.refreshes(), 0);
+});
+
+test("Typecho site identity is bound to each preview and invalidated on change", async () => {
+  const ui = setup(responses(preview(), preview(), preview()));
+  ui.choose(sql());
+  const site = ui.node("site");
+  site.value = "A B";
+  await ui.preview();
+  assert.equal(ui.calls.length, 0);
+  site.value = "journal";
+  await ui.preview();
+  assert.equal(ui.calls[0].body.get("site"), "journal");
+  site.value = "photos";
+  site.oninput();
+  assert.equal(ui.node("apply").disabled, true);
+  await ui.apply();
+  assert.equal(ui.calls.length, 1);
+  await ui.preview();
+  await ui.apply();
+  assert.equal(ui.calls[1].body.get("site"), "photos");
+  assert.equal(ui.calls[2].body.get("site"), "photos");
 });

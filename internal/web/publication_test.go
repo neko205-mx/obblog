@@ -35,11 +35,7 @@ func publishFixture(t *testing.T) (*App, string, string) {
 			t.Fatal(err)
 		}
 	}
-	a, err := NewWithOptions(dir, Options{Password: testPassword, Writable: true, DataDir: data})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { a.Close() })
+	a := configuredRuntime(t, dir, data).app
 	return a, dir, data
 }
 
@@ -180,11 +176,7 @@ func TestPublicationRefreshDatesRestartAndOfflineCopies(t *testing.T) {
 	if !strings.Contains(publicGet(a, first.URL).Body.String(), "更新于") {
 		t.Fatal("actual content update date not shown")
 	}
-	restarted, err := NewWithOptions(dir, Options{Password: testPassword, DataDir: data})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restarted.Close()
+	restarted := reopenRuntime(t, data).app
 	if !strings.Contains(publicGet(restarted, first.URL).Body.String(), "UPDATED_PUBLIC_BODY") {
 		t.Fatal("published copies not restored after restart")
 	}
@@ -268,16 +260,13 @@ func TestPublicationValidationAndFailedCommit(t *testing.T) {
 	}
 }
 
-func TestPublishedManagedRecoveryAndVaultSwitch(t *testing.T) {
-	rt, data := runtimeForTest(t)
+func TestPublishedRecoveryAndVaultSwitch(t *testing.T) {
+	data := t.TempDir()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "note.md"), []byte("# Published before recovery"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "existing", Vault: dir, Password: testPassword, Confirmation: testPassword})
-	if w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
+	rt := configuredRuntime(t, dir, data)
 	first := publishForTest(t, rt.app, "note.md", nil)
 	if err := os.Rename(dir, dir+"-missing"); err != nil {
 		t.Fatal(err)
@@ -288,11 +277,11 @@ func TestPublishedManagedRecoveryAndVaultSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer recovered.Close()
-	w = runtimeRequest(recovered, "GET", first.URL, nil, nil)
+	w := runtimeRequest(recovered, "GET", first.URL, nil, nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Published before recovery") {
 		t.Fatal("recovery mode lost public copies")
 	}
-	cookie := runtimeLogin(t, rt, testPassword)
+	cookie := testSession(rt.app)
 	other := t.TempDir()
 	if err := os.WriteFile(filepath.Join(other, "note.md"), []byte("# Different private vault"), 0600); err != nil {
 		t.Fatal(err)
@@ -397,9 +386,8 @@ func TestPublishedRenameRetryAfterStorageFailure(t *testing.T) {
 	}
 }
 
-func TestReadOnlyVaultCanPublishAndWithdrawOffline(t *testing.T) {
+func TestWithdrawWhenGitOffline(t *testing.T) {
 	a, _, remote, _ := gitApp(t)
-	a.writable = false
 	first := publishForTest(t, a, "note.md", nil)
 	if err := os.Rename(remote, remote+"-offline"); err != nil {
 		t.Fatal(err)
@@ -407,6 +395,6 @@ func TestReadOnlyVaultCanPublishAndWithdrawOffline(t *testing.T) {
 	defer os.Rename(remote+"-offline", remote)
 	w := editRequest(testHandler(t, a), "PUT", "/admin/api/publication", map[string]any{"path": "note.md", "enabled": false})
 	if w.Code != 200 || publicGet(a, first.URL).Code != 404 {
-		t.Fatal("withdrawal incorrectly requires writable/online Git")
+		t.Fatal("withdrawal incorrectly requires online Git")
 	}
 }

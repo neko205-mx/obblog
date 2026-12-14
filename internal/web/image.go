@@ -12,10 +12,6 @@ import (
 )
 
 func (a *App) uploadImage(w http.ResponseWriter, r *http.Request) {
-	if !a.writable {
-		fail(w, http.StatusForbidden, "当前为只读模式")
-		return
-	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "multipart/form-data" {
 		fail(w, http.StatusUnsupportedMediaType, "请使用 multipart/form-data 上传图片")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -27,9 +26,7 @@ func InitSandbox(ctx context.Context, dir, remote string) error {
 	}
 	for _, args := range commands {
 		base := []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "user.name=OB Test", "-c", "user.email=obtest@localhost"}
-		cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
-		cmd.Env = Credentials{}.environment()
-		cmd.WaitDelay = time.Second
+		cmd := Credentials{}.command(ctx, base, args...)
 		if err := cmd.Run(); err != nil {
 			return errors.New("无法创建临时 Git 仓库")
 		}

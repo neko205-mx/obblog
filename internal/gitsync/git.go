@@ -48,6 +48,9 @@ func IsRepositoryRoot(dir string) (bool, error) {
 
 // Callers serialize checkout mutations and exclude readers for the transaction.
 func OpenWithCredentials(dir string, credentials Credentials) (*Service, error) {
+	if err := credentials.Validate(); err != nil {
+		return nil, err
+	}
 	s := &Service{dir: dir, credentials: credentials}
 	ctx := context.Background()
 	root, err := s.run(ctx, "rev-parse", "--show-toplevel")
@@ -91,29 +94,33 @@ func (s *Service) run(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	base := []string{"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false", "-C", s.dir}
-	if s.credentials.Token != "" {
-		base = append(base, "-c", "credential.helper=")
+	// Keep per-command configuration separate from the subcommand used for
+	// credential selection and failure reporting.
+	for len(args) >= 2 && args[0] == "-c" {
+		base = append(base, args[:2]...)
+		args = args[2:]
 	}
-	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
-	cmd.WaitDelay = time.Second
+	if len(args) == 0 {
+		return "", errors.New("缺少 Git 子命令")
+	}
+	var auth Credentials
+	switch args[0] {
+	case "ls-remote", "fetch", "push":
+		auth = s.credentials
+	}
+	cmd := auth.command(ctx, base, args...)
 	literal := "1"
 	// check-ignore takes literal filenames, not Git pathspecs, and rejects
 	// the literal magic imposed by GIT_LITERAL_PATHSPECS.
-	if len(args) > 0 && args[0] == "check-ignore" {
+	if args[0] == "check-ignore" {
 		literal = "0"
 	}
-	cmd.Env = append(s.credentials.environment(), "GIT_LITERAL_PATHSPECS="+literal)
+	cmd.Env = append(cmd.Env, "GIT_LITERAL_PATHSPECS="+literal)
 	var stderr diagnosticBuffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		command := args
-		for len(command) >= 2 && command[0] == "-c" {
-			command = command[2:]
-		}
-		if len(command) > 0 {
-			s.credentials.reportFailure(ctx, command[0], err, stderr)
-		}
+		s.credentials.reportFailure(ctx, args[0], err, stderr)
 	}
 	return strings.TrimSpace(string(out)), err
 }

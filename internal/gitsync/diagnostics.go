@@ -37,11 +37,7 @@ var (
 
 func (c Credentials) diagnosticText(raw string) string {
 	if c.Token != "" {
-		user := c.Username
-		if user == "" {
-			user = "x-access-token"
-		}
-		for _, secret := range []string{base64.StdEncoding.EncodeToString([]byte(user + ":" + c.Token)), url.PathEscape(c.Token), url.QueryEscape(c.Token), c.Token} {
+		for _, secret := range []string{base64.StdEncoding.EncodeToString([]byte(c.username() + ":" + c.Token)), url.PathEscape(c.Token), url.QueryEscape(c.Token), c.Token} {
 			raw = strings.ReplaceAll(raw, secret, "[已隐藏]")
 		}
 	}

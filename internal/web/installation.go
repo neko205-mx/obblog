@@ -332,8 +332,8 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 	if initial || input.Token != "" {
 		credentials = gitsync.Credentials{Username: strings.TrimSpace(input.Username), Token: strings.TrimSpace(input.Token)}
 	}
-	if len(credentials.Username) > 256 || len(credentials.Token) > 4096 || strings.ContainsAny(credentials.Token, "\r\n") {
-		fail(w, 400, "无效的 Git 凭据")
+	if err := credentials.Validate(); err != nil {
+		fail(w, 400, err.Error())
 		return
 	}
 	if input.Mode == "clone" && !initial && old.Credentials.Token != "" && input.Token == "" && !input.ClearToken {

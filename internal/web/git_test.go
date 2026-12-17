@@ -49,6 +49,56 @@ func gitApp(t *testing.T) (*App, string, string, string) {
 	return a, dir, remote, device
 }
 
+func TestPrivateGitHubCloneAndSync(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_ASKPASS", "")
+	t.Setenv("SSH_ASKPASS", "")
+	_, _, remote, device := gitApp(t)
+	// Only replace the HTTPS transport. Git must answer a credential challenge
+	// before each operation, then transfer real objects over local pipes.
+	const transport = `#!/bin/sh
+set -eu
+reply=$(printf 'url=%s\n\n' "$2" | git credential fill)
+case "$reply" in
+  *'username=fixture
+password=fixture-only-token'*) ;;
+  *) exit 1 ;;
+esac
+cd "$FIXTURE_REMOTE"
+exec git remote-ext "$1" 'git %s .'
+`
+	if err := os.WriteFile(filepath.Join(root, "git-remote-https"), []byte(transport), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_EXEC_PATH", root)
+	t.Setenv("FIXTURE_REMOTE", remote)
+	rt, data := runtimeForTest(t)
+	input := setupInput{Mode: "clone", Repository: "https://github.com/fixture/notes.git", Username: "fixture", Token: "fixture-only-token", Password: testPassword, Confirmation: testPassword}
+	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, input)
+	if w.Code != 200 {
+		t.Fatalf("install: %d %s", w.Code, w.Body.String())
+	}
+	rt.Close()
+	rt = reopenRuntime(t, data)
+	dir := rt.settings.Vault
+	cfg, err := os.ReadFile(filepath.Join(dir, ".git", "config"))
+	if err != nil || strings.Contains(string(cfg), input.Token) || gitCmd(t, dir, "remote", "get-url", "origin") != input.Repository {
+		t.Fatal("expected a clean repository URL and no token in Git config")
+	}
+	gitCmd(t, device, "commit", "--allow-empty", "-m", "From device")
+	gitCmd(t, device, "push")
+	if st, err := rt.app.git.Sync(t.Context(), false); err != nil || st.Head != gitCmd(t, device, "rev-parse", "HEAD") {
+		t.Fatalf("pull: %v %+v", err, st)
+	}
+	gitCmd(t, dir, "commit", "--allow-empty", "-m", "From web")
+	if st, err := rt.app.git.Sync(t.Context(), true); err != nil || st.Head != gitCmd(t, remote, "rev-parse", "main") {
+		t.Fatalf("push: %v %+v", err, st)
+	}
+}
+
 func TestGitManualPullAndWebSave(t *testing.T) {
 	a, dir, remote, device := gitApp(t)
 	h := testHandler(t, a)

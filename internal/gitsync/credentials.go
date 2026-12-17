@@ -2,7 +2,6 @@ package gitsync
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"net/url"
 	"os"
@@ -16,25 +15,46 @@ type Credentials struct {
 	Token    string `json:"token,omitempty"`
 }
 
-func (c Credentials) environment() []string {
-	base := []string{}
+func (c Credentials) Validate() error {
+	// Git's credential protocol uses one line per field; Basic auth separates
+	// the username from the password with a colon.
+	if len(c.Username) > 256 || len(c.Token) > 4096 || strings.ContainsAny(c.Username, ":\x00\r\n") || strings.ContainsAny(c.Token, "\x00\r\n") {
+		return errors.New("无效的 Git 凭据")
+	}
+	return nil
+}
+
+func (c Credentials) username() string {
+	if c.Username == "" {
+		return "x-access-token"
+	}
+	return c.Username
+}
+
+// Let Git answer an HTTPS challenge even when it ignores GIT_CONFIG_COUNT.
+// The command line contains only variable names. Never store or erase credentials.
+const githubHelper = `credential.https://github.com.helper=!f() { if test "$1" = get; then printf 'username=%s\npassword=%s\n' "$OBBLOG_GIT_USER" "$OBBLOG_GIT_TOKEN"; fi; }; f`
+
+func (c Credentials) command(ctx context.Context, options []string, args ...string) *exec.Cmd {
+	env := []string{}
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "GIT_TRACE") && !strings.HasPrefix(entry, "GIT_CURL_VERBOSE=") {
-			base = append(base, entry)
+		if !strings.HasPrefix(entry, "GIT_TRACE") && !strings.HasPrefix(entry, "GIT_CURL_VERBOSE=") && !strings.HasPrefix(entry, "OBBLOG_GIT_") {
+			env = append(env, entry)
 		}
 	}
-	env := append(base, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=10")
+	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=10")
+	// Anonymous installation must not use a server account's credential store.
+	if args[0] == "clone" || c.Token != "" {
+		options = append(options, "-c", "credential.helper=")
+	}
 	if c.Token != "" {
-		user := c.Username
-		if user == "" {
-			user = "x-access-token"
-		}
-		value := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+c.Token))
-		// Scope the header to GitHub HTTPS. Never put credentials in command
-		// arguments, repository URLs, Git config files, or error responses.
-		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0="+value)
+		options = append(options, "-c", githubHelper)
+		env = append(env, "OBBLOG_GIT_USER="+c.username(), "OBBLOG_GIT_TOKEN="+c.Token)
 	}
-	return env
+	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
+	cmd.Env = env
+	cmd.WaitDelay = time.Second
+	return cmd
 }
 
 func GitHubURL(raw string) (string, error) {
@@ -57,13 +77,15 @@ func GitHubURL(raw string) (string, error) {
 }
 
 func Clone(ctx context.Context, remote, branch, destination string, credentials Credentials) error {
+	if err := credentials.Validate(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if branch != "" {
-		cmd := exec.CommandContext(ctx, "git", "check-ref-format", "--branch", branch)
+		cmd := Credentials{}.command(ctx, nil, "check-ref-format", "--branch", branch)
 		var stderr diagnosticBuffer
 		cmd.Stderr = &stderr
-		cmd.Env = credentials.environment()
 		if strings.HasPrefix(branch, "-") {
 			return errors.New("无效的 Git 分支名称")
 		}
@@ -72,14 +94,12 @@ func Clone(ctx context.Context, remote, branch, destination string, credentials 
 			return errors.New("无效的 Git 分支名称")
 		}
 	}
-	args := []string{"-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", "clone", "--no-tags"}
+	args := []string{"clone", "--no-tags"}
 	if branch != "" {
 		args = append(args, "--branch", branch)
 	}
 	args = append(args, "--", remote, destination)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = credentials.environment()
-	cmd.WaitDelay = time.Second
+	cmd := credentials.command(ctx, []string{"-c", "core.hooksPath=/dev/null"}, args...)
 	var stderr diagnosticBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

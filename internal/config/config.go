@@ -6,8 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"obblog/internal/account"
 	"obblog/internal/gitsync"
@@ -25,6 +30,77 @@ type Config struct {
 	SecureCookie bool                `json:"secureCookie"`
 	PasswordHash string              `json:"passwordHash"`
 	Credentials  gitsync.Credentials `json:"gitCredentials,omitzero"`
+	Recovery     RecoverySettings    `json:"recovery,omitzero"`
+}
+
+// RecoverySettings pins the public certificate and external HTTP or HTTPS origin.
+// There is no recovery mode without both values.
+type RecoverySettings struct {
+	PublicKey string `json:"publicKey"`
+	Origin    string `json:"origin"`
+}
+
+// RecoveryOrigin keeps the protocol and all non-default ports in the binding.
+func RecoveryOrigin(scheme, authority string) string {
+	var defaultPort uint64
+	switch scheme {
+	case "http":
+		defaultPort = 80
+	case "https":
+		defaultPort = 443
+	default:
+		return ""
+	}
+	if len(authority) > 260 {
+		return ""
+	}
+	prefix := scheme + "://"
+	u, err := url.Parse(prefix + authority)
+	if err != nil || u.Host != authority || u.User != nil || strings.HasSuffix(authority, ":") {
+		return ""
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if host == "" {
+		return ""
+	}
+	n := defaultPort
+	if port != "" {
+		n, err = strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return ""
+		}
+	}
+	if strings.HasPrefix(authority, "[") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || ip.Zone() != "" {
+			return ""
+		}
+		host = ip.String()
+		if n == defaultPort {
+			return prefix + "[" + host + "]"
+		}
+	} else {
+		for _, c := range host {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+				return ""
+			}
+		}
+		if n == defaultPort {
+			return prefix + host
+		}
+	}
+	return prefix + net.JoinHostPort(host, strconv.FormatUint(n, 10))
+}
+
+func (r RecoverySettings) valid() bool {
+	if r == (RecoverySettings{}) {
+		return true
+	}
+	if scheme, host, ok := strings.Cut(r.Origin, "://"); !ok || RecoveryOrigin(scheme, host) != r.Origin {
+		return false
+	}
+	_, _, err := account.NormalizeRecoveryPublicKey(r.PublicKey)
+	return err == nil
 }
 
 func Load(dir string) (*Config, error) {
@@ -51,9 +127,10 @@ func Load(dir string) (*Config, error) {
 	// Check the version before strict field decoding: old files may contain
 	// removed fields, and must be reported as unsupported rather than corrupt.
 	var header struct {
-		Version      int   `json:"version"`
-		Git          *bool `json:"git"`
-		SecureCookie *bool `json:"secureCookie"`
+		Version      int             `json:"version"`
+		Git          *bool           `json:"git"`
+		SecureCookie *bool           `json:"secureCookie"`
+		Recovery     json.RawMessage `json:"recovery"`
 	}
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return nil, errors.New("配置文件损坏，请恢复备份")
@@ -64,14 +141,15 @@ func Load(dir string) (*Config, error) {
 	var c Config
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil || header.Git == nil || header.SecureCookie == nil || !c.valid() {
+	if err := d.Decode(&c); err != nil || header.Git == nil || header.SecureCookie == nil ||
+		(len(header.Recovery) != 0 && c.Recovery == (RecoverySettings{})) || !c.valid() {
 		return nil, errors.New("配置文件无效")
 	}
 	return &c, nil
 }
 
 func (c *Config) valid() bool {
-	return c != nil && c.Version == Version && filepath.IsAbs(c.Vault) && account.Valid(c.PasswordHash)
+	return c != nil && c.Version == Version && filepath.IsAbs(c.Vault) && account.Valid(c.PasswordHash) && c.Recovery.valid()
 }
 
 // First install uses an exclusive hard link; subsequent changes use atomic

@@ -215,15 +215,69 @@
           <div class="field-pair"><div><label for="git-username">用户名（可选）</label><input id="git-username" autocomplete="off"></div><div><label for="git-token">Token</label><input id="git-token" type="password" autocomplete="new-password" maxlength="4096" placeholder="公开仓库可留空"></div></div>
           <label class="clear-token" id="clear-token-label" hidden><input id="clear-token" type="checkbox">清除已保存 Token</label>
         </section>
-        <section class="settings-section" id="password" aria-labelledby="password-title">
-          <div class="section-heading"><h3 id="password-title">密码</h3><span class="field-note">不修改请留空</span></div>
-          <div class="field-pair"><div><label for="new-password">新密码</label><input id="new-password" type="password" autocomplete="new-password" maxlength="1024"></div><div><label for="confirm-password">确认新密码</label><input id="confirm-password" type="password" autocomplete="new-password" maxlength="1024"></div></div>
-          <p class="field-note">8 至 1024 字节</p>
-        </section>
-
         <div class="settings-actions"><button type="submit" form="settings-form" id="save-settings" class="save-button" disabled>保存系统设置</button></div>
         </form>
       </div>
+      <section class="settings-section" id="account-security" aria-labelledby="account-security-title" hidden>
+        <div class="section-heading"><h3 id="account-security-title">账户安全</h3></div>
+        <section class="account-panel" aria-labelledby="password-title">
+          <h4 id="password-title">修改密码</h4>
+          <form id="password-form" method="post">
+            <fieldset id="password-fields" class="account-fields">
+              <label for="current-password">当前密码</label><input id="current-password" type="password" autocomplete="current-password" required maxlength="1024">
+              <div class="field-pair">
+                <div><label for="new-password">新密码</label><input id="new-password" type="password" autocomplete="new-password" required maxlength="1024" aria-describedby="new-password-hint"></div>
+                <div><label for="confirm-password">确认新密码</label><input id="confirm-password" type="password" autocomplete="new-password" required maxlength="1024"></div>
+              </div>
+              <p class="field-note" id="new-password-hint">8 至 1024 字节。改密后，所有设备都需要重新登录。</p>
+              <div class="settings-actions"><button type="submit" class="save-button">修改密码</button></div>
+            </fieldset>
+            <p id="password-error" class="settings-error" role="alert" hidden></p>
+          </form>
+        </section>
+        <section class="account-panel" aria-labelledby="recovery-settings-title">
+          <div class="section-heading"><h4 id="recovery-settings-title">PGP 密码恢复</h4><span id="recovery-settings-state" class="mode-badge">未启用</span></div>
+          <dl id="recovery-settings-current" class="settings-summary" hidden>
+            <dt>公钥指纹</dt><dd id="recovery-settings-fingerprint"></dd>
+            <dt>恢复站点</dt><dd id="recovery-settings-origin"></dd>
+          </dl>
+          <form id="recovery-enroll-form" method="post" hidden>
+            <fieldset id="recovery-enroll-fields" class="account-fields">
+              <label for="recovery-current-password">当前密码</label><input id="recovery-current-password" type="password" autocomplete="current-password" required maxlength="1024">
+              <label for="recovery-public-key">PGP 公钥</label><textarea id="recovery-public-key" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16384" required placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
+              <p class="field-note">粘贴完整的公开密钥文本。只有为新公钥完成签名验证后，绑定才会生效。</p>
+              <div class="settings-actions">
+                <button type="submit" id="recovery-enroll-button" class="save-button">生成绑定挑战</button>
+                <button type="button" id="recovery-remove-button" hidden>移除恢复公钥</button>
+              </div>
+            </fieldset>
+          </form>
+          <form id="recovery-confirm-form" method="post" hidden>
+            <fieldset id="recovery-confirm-fields" class="account-fields">
+              <div class="account-signing">
+                <p class="field-note">使用本机 GnuPG 签署你刚发起的绑定挑战。请核对要绑定的站点和公钥指纹，再在终端运行签名命令。</p>
+                <dl class="settings-summary">
+                  <dt>待绑定指纹</dt><dd id="recovery-pending-fingerprint"></dd>
+                  <dt>恢复站点</dt><dd id="recovery-pending-origin"></dd>
+                  <dt>有效至</dt><dd id="recovery-enroll-expiry"></dd>
+                </dl>
+                <label for="recovery-enroll-challenge">挑战文本</label><textarea id="recovery-enroll-challenge" rows="5" readonly spellcheck="false"></textarea>
+                <button type="button" id="recovery-enroll-copy-challenge">复制挑战</button>
+                <label for="recovery-enroll-command">签名命令（sh / Bash）</label><textarea id="recovery-enroll-command" rows="4" readonly spellcheck="false"></textarea>
+                <button type="button" id="recovery-enroll-copy-command">复制签名命令</button>
+                <p id="recovery-enroll-copy-status" role="status"></p>
+              </div>
+              <label for="recovery-enroll-signature">GPG 签名后的完整文本</label><textarea id="recovery-enroll-signature" rows="7" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16384" required placeholder="-----BEGIN PGP SIGNED MESSAGE-----"></textarea>
+              <div class="settings-actions">
+                <button type="submit" class="save-button">验证并绑定公钥</button>
+                <button type="button" id="recovery-enroll-cancel">取消</button>
+              </div>
+            </fieldset>
+          </form>
+          <p id="recovery-settings-status" role="status"></p>
+          <p id="recovery-settings-error" class="settings-error" role="alert" hidden></p>
+        </section>
+      </section>
       <section class="settings-section" id="system-version" aria-labelledby="version-heading">
         <div class="section-heading">
       <h3 id="version-heading">版本与更新</h3>

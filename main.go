@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,14 +18,15 @@ import (
 )
 
 type startOptions struct {
-	Data, Addr, TestSource string
-	Test                   bool
+	Data, Addr, TestSource, TrustedRecoveryProxy string
+	Test                                         bool
 }
 
 func main() {
 	options := startOptions{}
 	flag.StringVar(&options.Data, "data", "./data", "Persistent installation/configuration directory")
 	flag.StringVar(&options.Addr, "addr", "127.0.0.1:8080", "HTTP listen address")
+	flag.StringVar(&options.TrustedRecoveryProxy, "trusted-recovery-proxy", "", "Additional trusted peer IP for HTTPS password recovery behind a private reverse proxy")
 	flag.StringVar(&options.TestSource, "test-source", "", "With -test, preselect a read-only import source")
 	flag.BoolVar(&options.Test, "test", false, "Use a disposable test installation and remove all its data on shutdown")
 	probe := flag.String("probe", "", "Probe the running server at this URL and exit; used by container health checks")
@@ -54,6 +56,14 @@ func run(parent context.Context, options startOptions) (result error) {
 	defer cancel()
 	var runtime *web.Runtime
 	var err error
+	var recoveryProxy netip.Addr
+	if options.TrustedRecoveryProxy != "" {
+		recoveryProxy, err = netip.ParseAddr(options.TrustedRecoveryProxy)
+		recoveryProxy = recoveryProxy.Unmap()
+		if err != nil || recoveryProxy.Zone() != "" || recoveryProxy.IsUnspecified() || recoveryProxy.IsMulticast() {
+			return errors.New("-trusted-recovery-proxy 必须是一个明确的代理 IP 地址")
+		}
+	}
 	switch {
 	case options.Test:
 		runtime, err = web.OpenTestRuntime(options.TestSource)
@@ -66,6 +76,9 @@ func run(parent context.Context, options startOptions) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, runtime.Close()) }()
+	if recoveryProxy.IsValid() {
+		runtime.SetTrustedRecoveryProxy(recoveryProxy)
+	}
 	if options.Test {
 		log.Print("测试模式")
 		go func() {

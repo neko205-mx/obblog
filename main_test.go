@@ -58,6 +58,20 @@ func TestSourceRequiresTestMode(t *testing.T) {
 	}
 }
 
+func TestInvalidTrustedRecoveryProxyDoesNotOpenDataDirectory(t *testing.T) {
+	for _, ip := range []string{"proxy.example.test", "10.0.0.0/24", "0.0.0.0", "::ffff:0.0.0.0", "ff02::1", "fe80::1%eth0"} {
+		t.Run(ip, func(t *testing.T) {
+			data := filepath.Join(t.TempDir(), "not-created")
+			if err := run(t.Context(), startOptions{Data: data, TrustedRecoveryProxy: ip}); err == nil || !strings.Contains(err.Error(), "-trusted-recovery-proxy") {
+				t.Fatalf("accepted an invalid recovery proxy: %v", err)
+			}
+			if _, err := os.Stat(data); !os.IsNotExist(err) {
+				t.Fatal("invalid startup touched the data directory")
+			}
+		})
+	}
+}
+
 func TestTestModeShutdownRemovesEverything(t *testing.T) {
 	for _, stop := range []string{"cancel", "web"} {
 		t.Run(stop, func(t *testing.T) {

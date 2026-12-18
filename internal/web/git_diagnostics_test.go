@@ -38,8 +38,9 @@ func TestInstallCloneShowsOnlyCurrentSanitizedFailure(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	saveGitLog(dir, "旧操作", "previous failure must stay private")
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{
-		Mode: "clone", Repository: "https://github.com/example/vault.git", Token: token, Password: testPassword, Confirmation: testPassword,
+	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, installInput{
+		setupInput: setupInput{Mode: "clone", Repository: "https://github.com/example/vault.git", Token: token},
+		Password:   testPassword, Confirmation: testPassword,
 	})
 	body := w.Body.String()
 	if w.Code != 400 || !strings.Contains(body, `"gitLog"`) || !strings.Contains(body, "fixture repository unavailable") || strings.Contains(body, token) || strings.Contains(body, "previous failure") {

@@ -98,8 +98,12 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 		delete(a.auth.sessions, sha256.Sum256([]byte(cookie.Value)))
 		a.auth.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Path: "/admin/", MaxAge: -1, HttpOnly: true, Secure: a.auth.secure || secureRequest(r), SameSite: http.SameSiteStrictMode})
+	a.clearSessionCookie(w, r)
 	respond(w, map[string]bool{"ok": true})
+}
+
+func (a *App) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Path: "/admin/", MaxAge: -1, HttpOnly: true, Secure: a.auth.secure || secureRequest(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (a *App) gate(next http.Handler) http.Handler {

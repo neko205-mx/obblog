@@ -1,4 +1,5 @@
 import { initPages } from "./pages.js";
+import { isArmored, loginRedirect, passwordProblem, requireChallenge, signingControls } from "./recovery-controls.mjs";
 
 const $ = (id) => document.getElementById(id);
 const endpoint = "/admin/api/settings";
@@ -52,14 +53,9 @@ $("settings-form").onsubmit = async (event) => {
   event.preventDefault();
   if (!context || workInProgress()) return;
   error();
-  const password = $("new-password").value;
-  const confirmation = $("confirm-password").value;
-  const length = new TextEncoder().encode(password).length;
-  if (password && (length < 8 || length > 1024)) { error("密码需要 8 至 1024 字节"); $("new-password").focus(); return; }
-  if (password !== confirmation) { error("两次密码输入不一致"); $("confirm-password").focus(); return; }
-  const input = { mode: mode(), vault: $("vault-path").value.trim(), repository: $("repository-url").value.trim(), branch: $("repository-branch").value.trim(), username: $("git-username").value.trim(), token: $("git-token").value.trim(), clearToken: $("clear-token").checked, password, confirmation };
+  const input = { mode: mode(), vault: $("vault-path").value.trim(), repository: $("repository-url").value.trim(), branch: $("repository-branch").value.trim(), username: $("git-username").value.trim(), token: $("git-token").value.trim(), clearToken: $("clear-token").checked };
   if (input.mode === "clone" && !input.token && context.tokenConfigured && !input.clearToken) { error("更换仓库请重新填写 Token，公开仓库请勾选清除已保存 Token"); $("git-token").focus(); return; }
-  if ((blogDirty || pages.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃未保存的博客或页面修改？")) return;
+  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
   systemBusy = true;
   const controls = [...$("settings-form").querySelectorAll("input,button")].map((control) => [control, control.disabled]);
   controls.forEach(([control]) => { control.disabled = true; });
@@ -67,7 +63,10 @@ $("settings-form").onsubmit = async (event) => {
   $("save-settings").textContent = input.mode === "clone" ? "克隆中…" : "保存中…";
   try {
     const result = await request(endpoint, { method: "POST", body: input });
-    $("new-password").value = $("confirm-password").value = $("git-token").value = "";
+    $("git-token").value = "";
+    clearPasswordDraft();
+    clearRecoveryDraft();
+    systemDirty = false;
     systemBusy = false;
     leaving = true;
     location.assign(result.redirect);
@@ -131,6 +130,139 @@ $("directory-select").onclick = () => {
 };
 
 $("settings-form").oninput = (event) => { if (!event.target.closest("#directory-browser")) systemDirty = true; };
+
+// Account changes are independent of Vault/Git configuration.
+const accountAPI = "/admin/api/account";
+let passwordChanged = false, recoveryChanged = false, enrollment = null;
+const renderSigning = signingControls({
+  challenge: $("recovery-enroll-challenge"), command: $("recovery-enroll-command"),
+  copyChallenge: $("recovery-enroll-copy-challenge"), copyCommand: $("recovery-enroll-copy-command"),
+  copyStatus: $("recovery-enroll-copy-status"), expiry: $("recovery-enroll-expiry"),
+});
+
+function accountCall(path, body, method = "POST") {
+  return request(accountAPI + path, { method, body });
+}
+function setAccountBusy(busy) {
+  systemBusy = busy;
+  for (const id of ["password-fields", "recovery-enroll-fields", "recovery-confirm-fields"]) $(id).disabled = busy;
+}
+function passwordDirty() {
+  return passwordChanged && [$("current-password"), $("new-password"), $("confirm-password")].some((input) => input.value);
+}
+function recoveryDirty() {
+  return Boolean(enrollment || (recoveryChanged && ($("recovery-current-password").value || $("recovery-public-key").value)));
+}
+function clearPasswordDraft() {
+  $("password-form").reset();
+  passwordChanged = false;
+}
+function clearRecoveryDraft() {
+  enrollment = null;
+  recoveryChanged = false;
+  $("recovery-enroll-form").reset();
+  $("recovery-confirm-form").reset();
+  renderSigning(null);
+  renderRecoverySettings();
+}
+function renderRecoverySettings() {
+  const fingerprint = context.recoveryFingerprint || "";
+  $("recovery-settings-state").textContent = fingerprint ? "已启用" : "未启用";
+  $("recovery-settings-fingerprint").textContent = fingerprint;
+  $("recovery-settings-origin").textContent = context.recoveryOrigin || "";
+  $("recovery-settings-current").hidden = !fingerprint;
+  $("recovery-enroll-form").hidden = Boolean(enrollment);
+  $("recovery-confirm-form").hidden = !enrollment;
+  $("recovery-remove-button").hidden = !fingerprint;
+  $("recovery-enroll-button").textContent = fingerprint ? "生成换钥挑战" : "生成绑定挑战";
+  $("recovery-pending-fingerprint").textContent = enrollment?.fingerprint ?? "";
+  $("recovery-pending-origin").textContent = enrollment?.origin ?? "";
+}
+function recoveryNotice(message = "", failure = "") {
+  $("recovery-settings-status").textContent = message;
+  alertAt("recovery-settings-error", failure);
+}
+
+$("password-form").oninput = () => { passwordChanged = true; alertAt("password-error"); };
+$("password-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!context || workInProgress()) return;
+  const currentPassword = $("current-password").value;
+  const newPassword = $("new-password").value;
+  const confirmation = $("confirm-password").value;
+  const problem = !currentPassword ? "请输入当前密码" : passwordProblem(newPassword, confirmation);
+  alertAt("password-error", problem);
+  if (problem) return;
+  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
+  setAccountBusy(true);
+  try {
+    const result = await accountCall("/password", { currentPassword, newPassword, confirmation });
+    if (!result.ok) throw new Error("服务器未确认密码已修改");
+    clearPasswordDraft();
+    clearRecoveryDraft();
+    leaving = true;
+    location.assign(loginRedirect(result.redirect));
+  } catch (e) { alertAt("password-error", e.message); }
+  finally { setAccountBusy(false); }
+};
+
+$("recovery-enroll-form").oninput = () => { recoveryChanged = true; recoveryNotice(); };
+$("recovery-enroll-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!context || workInProgress()) return;
+  recoveryNotice();
+  const currentPassword = $("recovery-current-password").value;
+  const publicKey = $("recovery-public-key").value.trim();
+  if (!currentPassword) { recoveryNotice("", "请输入当前密码"); $("recovery-current-password").focus(); return; }
+  if (!isArmored(publicKey, "PUBLIC KEY BLOCK")) { recoveryNotice("", "请粘贴完整的 ASCII 装甲 PGP 公钥，不要粘贴私钥"); $("recovery-public-key").focus(); return; }
+  setAccountBusy(true);
+  try {
+    enrollment = requireChallenge(await accountCall("/recovery/challenge", { currentPassword, publicKey }));
+    $("recovery-enroll-form").reset();
+    renderSigning(enrollment);
+    renderRecoverySettings();
+    recoveryNotice("挑战已生成，请签名后粘贴完整输出。");
+  } catch (e) { recoveryNotice("", e.message); }
+  finally { setAccountBusy(false); }
+};
+$("recovery-confirm-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!context || !enrollment || workInProgress()) return;
+  const signedMessage = $("recovery-enroll-signature").value;
+  if (!isArmored(signedMessage, "SIGNED MESSAGE")) { recoveryNotice("", "请粘贴 GnuPG 输出的完整明文签名文本"); $("recovery-enroll-signature").focus(); return; }
+  recoveryNotice();
+  setAccountBusy(true);
+  try {
+    const result = await accountCall("/recovery/complete", { challengeId: enrollment.challengeId, signedMessage });
+    if (!result.ok || !result.fingerprint || !result.origin) throw new Error("服务器未确认恢复公钥已绑定");
+    context.recoveryFingerprint = result.fingerprint;
+    context.recoveryOrigin = result.origin;
+    clearRecoveryDraft();
+    recoveryNotice("PGP 恢复公钥已绑定。");
+  } catch (e) { recoveryNotice("", e.message); }
+  finally { setAccountBusy(false); }
+};
+$("recovery-enroll-cancel").onclick = () => {
+  clearRecoveryDraft();
+  recoveryNotice("已取消。可重新生成绑定挑战。");
+  $("recovery-current-password").focus();
+};
+$("recovery-remove-button").onclick = async () => {
+  if (!context?.recoveryFingerprint || workInProgress()) return;
+  recoveryNotice();
+  const currentPassword = $("recovery-current-password").value;
+  if (!currentPassword) { recoveryNotice("", "请输入当前密码"); $("recovery-current-password").focus(); return; }
+  if (!window.confirm("移除后将无法使用这把密钥恢复密码，是否继续？")) return;
+  setAccountBusy(true);
+  try {
+    const result = await accountCall("/recovery", { currentPassword }, "DELETE");
+    if (!result.ok) throw new Error("服务器未确认恢复公钥已移除");
+    context.recoveryFingerprint = context.recoveryOrigin = "";
+    clearRecoveryDraft();
+    recoveryNotice("已移除 PGP 恢复公钥。");
+  } catch (e) { recoveryNotice("", e.message); }
+  finally { setAccountBusy(false); }
+};
 
 // Shared appearance and blog configuration.
 let blogConfig = null;
@@ -1183,13 +1315,14 @@ document.querySelector(".settings-tabs").onkeydown = (event) => {
 window.addEventListener("popstate", () => { if (context) showTab(selectedTab()); });
 
 function workInProgress() { return systemBusy || siteBusy || themeSaving || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
+function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty; }
 function canLeave() {
   if (workInProgress()) { alertAt("settings-notice", "正在保存或同步，请稍候"); return false; }
-  return !(systemDirty || blogDirty || pages.dirty) || window.confirm("还有未保存的设置，是否放弃修改？");
+  return !hasDrafts() || window.confirm("还有未保存的设置，是否放弃修改？");
 }
 window.addEventListener("pageshow", (event) => { if (event.persisted) leaving = false; });
 window.addEventListener("beforeunload", (event) => {
-  if (!leaving && (systemDirty || blogDirty || pages.dirty || workInProgress())) { event.preventDefault(); event.returnValue = ""; }
+  if (!leaving && (hasDrafts() || workInProgress())) { event.preventDefault(); event.returnValue = ""; }
 });
 $("settings-return").onclick = (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -1225,6 +1358,8 @@ async function initialize() {
     $("clear-token-label").hidden = !context.tokenConfigured;
     updateSource();
     $("settings-form").hidden = $("save-settings").disabled = false;
+    $("account-security").hidden = false;
+    renderRecoverySettings();
     if (context.problem) {
       for (const tab of tabs) tab.hidden = tabKey(tab) !== "system";
       $("system-version").hidden = true;

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
+  <title>重置密码 · OB Vault</title>
+  <link rel="stylesheet" href="/admin/palette.css"><link rel="stylesheet" href="/admin/entry.css"><link rel="stylesheet" href="/admin/recover.css">
+  <script type="module" src="/admin/recover.js"></script>
+</head>
+<body>
+  <main class="entry recover-entry">
+    <header>
+      <div class="entry-mark" aria-hidden="true">OB</div>
+      <h1>重置密码</h1>
+      <p>用之前绑定的 PGP 密钥签名，即可为管理员设置新密码。只签署你从本站主动发起的挑战；私钥和私钥口令始终留在本机。</p>
+    </header>
+    <noscript><p>此页面需要启用 JavaScript。</p></noscript>
+    <p id="recover-http-warning" class="recover-error" role="alert" hidden>当前使用 HTTP，密码和签名会明文传输，页面上的命令也可能被篡改。仅限可信测试环境，公网请用 HTTPS。</p>
+    <div id="recover-steps" hidden>
+      <section aria-labelledby="recover-request-title">
+        <h2 id="recover-request-title">1. 获取签名挑战</h2>
+        <button type="button" id="recover-request">生成挑战</button>
+        <p id="recover-request-status" role="status"></p>
+      </section>
+      <form id="recover-form" method="post" hidden>
+        <section class="recover-signing" aria-labelledby="recover-signing-title">
+          <h2 id="recover-signing-title">2. 使用本机 GnuPG 签名</h2>
+          <p>核对站点和指纹后，复制下面的签名命令到本机终端运行。无需下载文件，请在当前页面粘贴终端输出。</p>
+          <dl class="recover-meta">
+            <dt>恢复站点</dt><dd id="recover-origin"></dd>
+            <dt>公钥指纹</dt><dd id="recover-fingerprint"></dd>
+            <dt>有效至</dt><dd id="recover-expiry"></dd>
+          </dl>
+          <label for="recover-challenge">挑战文本</label>
+          <textarea id="recover-challenge" rows="5" readonly spellcheck="false"></textarea>
+          <button type="button" class="recover-secondary" id="recover-copy-challenge">复制挑战</button>
+          <label for="recover-command">签名命令（sh / Bash）</label>
+          <textarea id="recover-command" rows="5" readonly spellcheck="false"></textarea>
+          <button type="button" class="recover-secondary" id="recover-copy-command">复制签名命令</button>
+          <p id="recover-copy-status" role="status"></p>
+        </section>
+        <section class="recover-inputs" aria-labelledby="recover-submit-title">
+          <h2 id="recover-submit-title">3. 粘贴签名并设置新密码</h2>
+          <label for="recover-signature">GPG 签名后的完整文本</label>
+          <textarea id="recover-signature" rows="8" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16384" required placeholder="-----BEGIN PGP SIGNED MESSAGE-----"></textarea>
+          <label for="recover-password">新密码</label>
+          <input id="recover-password" type="password" autocomplete="new-password" required maxlength="1024" aria-describedby="recover-password-hint">
+          <label for="recover-confirmation">确认新密码</label>
+          <input id="recover-confirmation" type="password" autocomplete="new-password" required maxlength="1024">
+          <p id="recover-password-hint">8 至 1024 字节。重置后，所有设备都需要重新登录。</p>
+          <button type="submit" id="recover-submit">重置密码</button>
+        </section>
+      </form>
+      <p id="recover-error" class="recover-error" role="alert" hidden></p>
+    </div>
+    <footer><a href="/admin/login">← 返回登录</a></footer>
+  </main>
+</body>
+</html>

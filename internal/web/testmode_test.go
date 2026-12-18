@@ -30,7 +30,7 @@ func testRuntime(t *testing.T, source string) *Runtime {
 
 func installTestRuntime(t *testing.T, rt *Runtime, mode, source string) {
 	t.Helper()
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: mode, Vault: source, Password: testPassword, Confirmation: testPassword})
+	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, installInput{setupInput: setupInput{Mode: mode, Vault: source}, Password: testPassword, Confirmation: testPassword})
 	if w.Code != 200 {
 		t.Fatalf("test installation: %d %s", w.Code, w.Body.String())
 	}
@@ -61,7 +61,7 @@ func TestDisposableRuntimeCleansAllFilesAndStartsFresh(t *testing.T) {
 	if rt.app != nil || rt.settings != nil || rt.handler != nil {
 		t.Fatal("runtime retained installation state")
 	}
-	if w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "empty", Password: testPassword, Confirmation: testPassword}); w.Code != 503 {
+	if w := runtimeRequest(rt, "POST", "/install/api/configure", nil, installInput{setupInput: setupInput{Mode: "empty"}, Password: testPassword, Confirmation: testPassword}); w.Code != 503 {
 		t.Fatal("closed runtime reopened installation")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -173,7 +173,7 @@ func TestTestCloneDiscardsCredentialsAndRealRemote(t *testing.T) {
 		}
 		return gitsync.Clone(ctx, originalRemote, branch, dest, gitsync.Credentials{})
 	}
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "clone", Repository: "https://github.com/fixture/vault.git", Token: "temporary-fixture-token", Password: testPassword, Confirmation: testPassword})
+	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, installInput{setupInput: setupInput{Mode: "clone", Repository: "https://github.com/fixture/vault.git", Token: "temporary-fixture-token"}, Password: testPassword, Confirmation: testPassword})
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}

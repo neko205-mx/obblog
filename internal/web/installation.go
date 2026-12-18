@@ -25,6 +25,7 @@ type Runtime struct {
 	app         *App
 	handler     http.Handler
 	settings    *config.Config
+	account     accountState // guarded by mu
 	problem     string
 	clone       func(context.Context, string, string, string, gitsync.Credentials) error
 	testMode    bool
@@ -110,6 +111,7 @@ func (rt *Runtime) Close() error {
 		rt.stopOnce.Do(func() { close(rt.stop) })
 	}
 	rt.settings, rt.app, rt.handler = nil, nil, nil
+	rt.account.pending, rt.account.attempts = nil, nil
 	rt.sourceVault, rt.problem = "", ""
 	return rt.closeErr
 }
@@ -165,6 +167,9 @@ func (rt *Runtime) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/admin/api/settings" || r.URL.Path == "/admin/api/settings/directories" {
 		rt.settingsAPI(w, r)
+		return
+	}
+	if rt.accountRoutes(w, r) {
 		return
 	}
 	rt.mu.RLock()
@@ -228,7 +233,11 @@ func (rt *Runtime) settingsAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/admin/api/settings" && r.Method == "GET":
 		_, err := exec.LookPath("git")
-		respond(w, map[string]any{"vault": c.Vault, "git": gitEnabled, "tokenConfigured": c.Credentials.Token != "", "username": c.Credentials.Username, "gitAvailable": err == nil, "problem": problem, "testMode": rt.testMode, "canInstallUpdate": canInstallUpdate})
+		var fingerprint string
+		if c.Recovery.PublicKey != "" {
+			_, fingerprint, _ = account.NormalizeRecoveryPublicKey(c.Recovery.PublicKey)
+		}
+		respond(w, map[string]any{"vault": c.Vault, "git": gitEnabled, "tokenConfigured": c.Credentials.Token != "", "username": c.Credentials.Username, "gitAvailable": err == nil, "problem": problem, "testMode": rt.testMode, "canInstallUpdate": canInstallUpdate, "recoveryFingerprint": fingerprint, "recoveryOrigin": c.Recovery.Origin})
 	case r.URL.Path == "/admin/api/settings" && r.Method == "POST":
 		rt.configure(w, r, false)
 	case r.URL.Path == "/admin/api/settings/directories" && r.Method == "GET":
@@ -266,15 +275,36 @@ func (rt *Runtime) directories(w http.ResponseWriter, r *http.Request) {
 }
 
 type setupInput struct {
-	Mode         string `json:"mode"`
-	Vault        string `json:"vault"`
-	Repository   string `json:"repository"`
-	Branch       string `json:"branch"`
-	Username     string `json:"username"`
-	Token        string `json:"token"`
-	ClearToken   bool   `json:"clearToken"`
+	Mode       string `json:"mode"`
+	Vault      string `json:"vault"`
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	Username   string `json:"username"`
+	Token      string `json:"token"`
+	ClearToken bool   `json:"clearToken"`
+}
+
+type installInput struct {
+	setupInput
 	Password     string `json:"password"`
 	Confirmation string `json:"confirmation"`
+}
+
+// lockConfiguration serializes writes to config.json with other processes.
+// Callers hold installMu for the lifetime of the returned lock.
+func (rt *Runtime) lockConfiguration(w http.ResponseWriter) (func(), bool) {
+	lock := filepath.Join(rt.dir, "setup.lock")
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			fail(w, http.StatusConflict, "安装目录被锁定；请确认没有其他实例或通过 VPS 文件管理器处理遗留 setup.lock")
+		} else {
+			fail(w, http.StatusInternalServerError, "无法锁定配置，请检查目录权限或磁盘空间")
+		}
+		return nil, false
+	}
+	f.Close()
+	return func() { os.Remove(lock) }, true
 }
 
 func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial bool) {
@@ -293,33 +323,34 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 	if initial && !rt.installationOpen(w) {
 		return
 	}
-	// The exclusive filesystem lock also prevents another process from claiming
-	// an uninstalled data directory while a clone is in progress.
-	lock := filepath.Join(rt.dir, "setup.lock")
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		fail(w, 409, "安装目录被锁定；请确认没有其他实例或通过 VPS 文件管理器处理遗留 setup.lock")
+	unlock, ok := rt.lockConfiguration(w)
+	if !ok {
 		return
 	}
-	f.Close()
-	defer os.Remove(lock)
-	var input setupInput
-	if !decodeSettingsJSON(w, r, &input, 16<<10, "无效的设置请求") {
+	defer unlock()
+	var request installInput
+	var target any = &request.setupInput
+	if initial {
+		target = &request
+	}
+	if !decodeSettingsJSON(w, r, target, 16<<10, "无效的设置请求") {
 		return
 	}
+	input := request.setupInput
 	rt.mu.RLock()
 	var old config.Config
 	if rt.settings != nil {
 		old = *rt.settings
 	}
 	rt.mu.RUnlock()
-	if input.Password != input.Confirmation {
-		fail(w, 400, "两次输入的密码不一致")
-		return
-	}
 	passwordHash := old.PasswordHash
-	if initial || input.Password != "" {
-		passwordHash, err = account.Hash(input.Password)
+	if initial {
+		if request.Password != request.Confirmation {
+			fail(w, 400, "两次输入的密码不一致")
+			return
+		}
+		var err error
+		passwordHash, err = account.Hash(request.Password)
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -371,6 +402,7 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 		Version: config.Version, Vault: name, PasswordHash: passwordHash, Credentials: credentials,
 		SecureCookie: old.SecureCookie || secureRequest(r),
 		Git:          name == old.Vault && old.Git,
+		Recovery:     old.Recovery,
 	}
 	a := newApp(c, rt.dir)
 	if err := a.openVault(c); err != nil {
@@ -416,6 +448,7 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 	rt.app = a
 	rt.handler = a.Handler()
 	rt.settings = c
+	clear(rt.account.pending)
 	rt.problem = ""
 	keep = true
 	if previous != nil {

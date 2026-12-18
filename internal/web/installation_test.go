@@ -102,7 +102,7 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
 		t.Fatal("installer not served")
 	}
-	input := setupInput{Mode: "existing", Vault: vaultDir, Password: testPassword, Confirmation: testPassword, Token: "fixture-pat-not-for-network"}
+	input := installInput{setupInput: setupInput{Mode: "existing", Vault: vaultDir, Token: "fixture-pat-not-for-network"}, Password: testPassword, Confirmation: testPassword}
 	w = runtimeRequest(rt, "POST", "/install/api/configure", nil, input)
 	if w.Code != 200 {
 		t.Fatalf("installation: %d %s", w.Code, w.Body.String())
@@ -132,16 +132,20 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 	if w.Code != 200 || rendered.Source != note {
 		t.Fatal("existing Markdown changed")
 	}
-	input.Password = "replacement-password-123"
-	input.Confirmation = input.Password
 	input.Token = ""
-	w = runtimeRequest(rt, "POST", "/admin/api/settings", cookie, input)
+	w = runtimeRequest(rt, "POST", "/admin/api/settings", cookie, input.setupInput)
 	if w.Code != 200 {
 		t.Fatalf("settings save: %d %s", w.Code, w.Body.String())
 	}
 	w = runtimeRequest(rt, "GET", "/admin/api/vault", cookie, nil)
 	if w.Code != 401 {
 		t.Fatal("previous session survived settings change")
+	}
+	cookie = runtimeLogin(t, rt, testPassword)
+	const replacementPassword = "replacement-password-123"
+	w = runtimeRequest(rt, "POST", "/admin/api/account/password", cookie, map[string]string{"currentPassword": testPassword, "newPassword": replacementPassword, "confirmation": replacementPassword})
+	if w.Code != 200 {
+		t.Fatalf("password change: %d %s", w.Code, w.Body.String())
 	}
 	w = runtimeRequest(rt, "POST", "/admin/api/login", nil, map[string]string{"password": testPassword})
 	if w.Code != 401 {
@@ -152,7 +156,7 @@ func TestWebInstallationPersistenceAndSettings(t *testing.T) {
 	if runtimeRequest(again, "GET", "/install/api/directories", nil, nil).Code != 410 {
 		t.Fatal("restart reopened installer")
 	}
-	cookie = runtimeLogin(t, again, input.Password)
+	cookie = runtimeLogin(t, again, replacementPassword)
 	w = runtimeRequest(again, "GET", "/admin/api/vault", cookie, nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"saveMode":"local"`) {
 		t.Fatal("settings not restored on restart")
@@ -183,7 +187,7 @@ func TestExistingRepositoryAutomaticallyEnablesGitWithoutPulling(t *testing.T) {
 	gitCmd(t, device, "commit", "-m", "Device update")
 	gitCmd(t, device, "push")
 	rt, data := runtimeForTest(t)
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "existing", Vault: dir, Password: testPassword, Confirmation: testPassword})
+	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, installInput{setupInput: setupInput{Mode: "existing", Vault: dir}, Password: testPassword, Confirmation: testPassword})
 	if w.Code != 200 {
 		t.Fatalf("automatic Git install: %d %s", w.Code, w.Body.String())
 	}
@@ -222,12 +226,12 @@ func TestExistingRepositoryAutomaticallyEnablesGitWithoutPulling(t *testing.T) {
 
 func TestInstallValidationAndFailureCleanup(t *testing.T) {
 	rt, data := runtimeForTest(t)
-	for _, input := range []setupInput{
-		{Mode: "empty", Password: "short", Confirmation: "short"},
-		{Mode: "empty", Password: testPassword, Confirmation: "different"},
-		{Mode: "existing", Vault: "/nonexistent/fixture/path", Password: testPassword, Confirmation: testPassword},
-		{Mode: "existing", Vault: data, Password: testPassword, Confirmation: testPassword},
-		{Mode: "clone", Repository: "file:///tmp/unsafe", Password: testPassword, Confirmation: testPassword},
+	for _, input := range []installInput{
+		{setupInput: setupInput{Mode: "empty"}, Password: "short", Confirmation: "short"},
+		{setupInput: setupInput{Mode: "empty"}, Password: testPassword, Confirmation: "different"},
+		{setupInput: setupInput{Mode: "existing", Vault: "/nonexistent/fixture/path"}, Password: testPassword, Confirmation: testPassword},
+		{setupInput: setupInput{Mode: "existing", Vault: data}, Password: testPassword, Confirmation: testPassword},
+		{setupInput: setupInput{Mode: "clone", Repository: "file:///tmp/unsafe"}, Password: testPassword, Confirmation: testPassword},
 	} {
 		w := runtimeRequest(rt, "POST", "/install/api/configure", nil, input)
 		if w.Code != 400 {
@@ -240,7 +244,7 @@ func TestInstallValidationAndFailureCleanup(t *testing.T) {
 	rt.clone = func(context.Context, string, string, string, gitsync.Credentials) error {
 		return errors.New("fixture clone failure")
 	}
-	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, setupInput{Mode: "clone", Repository: "https://github.com/fixture/vault.git", Password: testPassword, Confirmation: testPassword})
+	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, installInput{setupInput: setupInput{Mode: "clone", Repository: "https://github.com/fixture/vault.git"}, Password: testPassword, Confirmation: testPassword})
 	if w.Code != 400 {
 		t.Fatal("failed clone installed configuration")
 	}
@@ -280,7 +284,7 @@ func TestInstallCloneAndConcurrentClaim(t *testing.T) {
 		}
 		return exec.CommandContext(ctx, "git", "-C", dest, "remote", "set-url", "origin", repo).Run()
 	}
-	input := setupInput{Mode: "clone", Repository: "https://github.com/fixture/vault.git", Branch: "main", Token: "fake-private-token", Password: testPassword, Confirmation: testPassword}
+	input := installInput{setupInput: setupInput{Mode: "clone", Repository: "https://github.com/fixture/vault.git", Branch: "main", Token: "fake-private-token"}, Password: testPassword, Confirmation: testPassword}
 	result := make(chan *httptest.ResponseRecorder, 1)
 	go func() { result <- runtimeRequest(rt, "POST", "/install/api/configure", nil, input) }()
 	<-started

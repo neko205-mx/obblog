@@ -15,9 +15,16 @@ const iterations = 600000
 const minPasswordBytes = 8
 const maxPasswordBytes = 1024
 
-func Hash(password string) (string, error) {
+func ValidatePassword(password string) error {
 	if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
-		return "", errors.New("密码需为 8 至 1024 字节")
+		return errors.New("密码需为 8 至 1024 字节")
+	}
+	return nil
+}
+
+func Hash(password string) (string, error) {
+	if err := ValidatePassword(password); err != nil {
+		return "", err
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {

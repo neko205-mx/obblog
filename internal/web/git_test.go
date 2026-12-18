@@ -76,7 +76,7 @@ exec git remote-ext "$1" 'git %s .'
 	t.Setenv("GIT_EXEC_PATH", root)
 	t.Setenv("FIXTURE_REMOTE", remote)
 	rt, data := runtimeForTest(t)
-	input := setupInput{Mode: "clone", Repository: "https://github.com/fixture/notes.git", Username: "fixture", Token: "fixture-only-token", Password: testPassword, Confirmation: testPassword}
+	input := installInput{setupInput: setupInput{Mode: "clone", Repository: "https://github.com/fixture/notes.git", Username: "fixture", Token: "fixture-only-token"}, Password: testPassword, Confirmation: testPassword}
 	w := runtimeRequest(rt, "POST", "/install/api/configure", nil, input)
 	if w.Code != 200 {
 		t.Fatalf("install: %d %s", w.Code, w.Body.String())

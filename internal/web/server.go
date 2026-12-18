@@ -107,7 +107,10 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("POST /api/blog", a.saveBlogSettings)
 	private.HandleFunc("GET /api/themes", a.themeStatus)
 	private.HandleFunc("POST /api/themes", a.activateTheme)
+	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
+	private.HandleFunc("PUT /api/themes/{id}/settings", a.themeSettings)
 	private.HandleFunc("GET /theme-preview/{id}", a.previewTheme)
+	private.HandleFunc("POST /theme-preview/{id}", a.previewTheme)
 	private.HandleFunc("GET /api/pages", a.listStandalonePages)
 	private.HandleFunc("POST /api/pages", a.createStandalonePage)
 	private.HandleFunc("POST /api/pages/preview", a.previewStandalonePage)
@@ -153,7 +156,7 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/settings", a.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.static(w, r, "settings.html")
 	})))
-	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
+	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
 		mux.HandleFunc("GET /admin/"+file, func(w http.ResponseWriter, r *http.Request) {
 			if !a.authenticated(r) {
 				fail(w, http.StatusUnauthorized, "请先登录后台")

@@ -76,7 +76,7 @@ func (s *Store) readState(name string, dst any, version *int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || (name == prefsFile && info.Size() > 1<<20) {
+	if !info.Mode().IsRegular() || (name != publicationsFile && info.Size() > 1<<20) {
 		return false, fmt.Errorf("%w：%s 文件类型或大小无效", ErrInvalidStore, name)
 	}
 	f, err := os.Open(path)

@@ -9,6 +9,18 @@ cp -R examples/themes/plain-journal data/themes/
 
 容器部署时将整个主题目录复制到容器的 `/data/themes/`。可参考 [Plain Journal](../examples/themes/plain-journal/theme.json) 的独立页面模板和 [Paper Notes](../examples/themes/paper-notes/theme.json) 的归档页。
 
+本文只说明当前可用的接口。后续开发任务与 Sakura 验收清单见[主题开发框架计划](theme-framework-plan.md)。
+
+## 主题设置
+
+在「外观 → 博客主题」选择主题，点「主题设置」。内置 OB Journal 可以调整首页公告、摘要和目录。[Plain Journal](../examples/themes/plain-journal/settings.json) 用重复组管理首页推荐卡片，[Paper Notes](../examples/themes/paper-notes/settings.json) 用同一控件管理页脚社交链接。没有声明设置项的主题不显示该入口。
+
+1. 编辑字段，用「添加一项」「上移」「下移」「删除」管理重复组。
+2. 选择首页、归档、已有的文章或独立页，点「预览草稿」。预览只使用本次提交的草稿和已发布内容，修改字段后需要重新预览。
+3. 点「保存设置」写入当前站点所选主题的配置。已启用主题的变更会在下次访问时生效，其他主题还需单独点「启用主题」。恢复默认须确认并保存，取消关闭可放弃草稿。
+
+设置按站点和主题 ID 保存在发布目录的 `theme-<主题ID>.json`，切换主题不会清空。遇到版本冲突时先保留本地修改，再点「重新读取」。声明或已保存的配置无效时，检查「外观」中的错误并修复对应文件。系统不会覆盖损坏的数据。所有字段都可能展示在公开页面，**不要填写密钥或私人资料**。
+
 ## 目录与接口
 
 目录名是主题 ID：1–64 个小写字母、数字或连字符，首位不能为连字符，`default` 保留。根目录的 `theme.json` 示例：
@@ -17,7 +29,8 @@ cp -R examples/themes/plain-journal data/themes/
 {
   "name": "My Journal",
   "version": "1.0.0",
-  "apiVersion": 1,
+  "apiVersion": 2,
+  "settings": "settings.json",
   "pageTemplates": [
     {"id":"profile", "label":"个人简介", "title":"关于我", "slug":"about", "style":"profile.css"}
   ]
@@ -34,6 +47,67 @@ cp -R examples/themes/plain-journal data/themes/
 | `archive.html`（可选） | `.Archive.Stats`、`.Tags`、`.Categories`、`.Years`、`.Matches`；未提供时使用内置归档 |
 
 公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。不要嵌入脚本或表单，外部主题禁用脚本和表单提交。
+
+## 声明主题设置
+
+`theme.json` 最大 16 KiB，`apiVersion` 必须是 `2`。`settings` 可省略，填写时指向主题目录下的相对 `.json` 文件，最大 128 KiB。文件和路径不能含符号链接。声明须为 UTF-8 JSON，不接受重复键、未知字段或 `null`。
+
+例如把以下内容保存为 `settings.json`，即可在后台生成一个带开关和可排序卡片的分组。
+
+```json
+{
+  "groups": [
+    {
+      "id": "home",
+      "title": "首页",
+      "fields": [
+        {"id": "showCards", "label": "显示推荐", "type": "boolean", "default": true},
+        {
+          "id": "cards", "label": "推荐卡片", "type": "repeater", "maxItems": 6,
+          "default": [{"title": "文章归档", "link": "/archives"}],
+          "fields": [
+            {"id": "title", "label": "标题", "type": "text", "default": ""},
+            {"id": "link", "label": "链接", "type": "url", "default": "/"},
+            {"id": "image", "label": "图片", "type": "image", "default": ""}
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+在入口模板、公共片段和独立页面片段中按字段 ID 读取 `.Options`。分组只影响后台排版。`range` 和 `with` 内可用 `$.Options` 访问传给该模板的根数据。
+
+```go-html-template
+{{if .Options.showCards}}
+  {{range .Options.cards}}
+    <a href="{{.link}}">{{with .image}}<img src="{{.}}" alt="">{{end}}{{.title}}</a>
+  {{end}}
+{{end}}
+```
+
+最多 16 个组，每组至少一个字段，总共最多 128 个字段（含子字段）。组和字段 ID 需匹配 `^[a-z][A-Za-z0-9_]{0,63}$`，不能使用 `constructor`、`prototype` 等对象保留名。组 ID 不重复，顶层字段 ID 跨组唯一，重复组子字段 ID 在该组内唯一。每个字段必填 `id`、`label`、`type`、`default`，可附 `description`（最多 1000 字节）。组标题和字段、选项标签不能为空，最多 120 字节。
+
+| `type` | 值与限制 |
+| --- | --- |
+| `text` / `textarea` | 字符串，分别最多 1024 字节、16 KiB |
+| `boolean` | `true` 或 `false` |
+| `number` | 有限数字，可用 `min`、`max` 限制范围，包含端点 |
+| `select` | 字符串，必须匹配 `choices` 中一个选项。每项含唯一字符串 `value`（最多 256 字节）和 `label`，共 1–64 项 |
+| `color` | 六位十六进制颜色，如 `#406c50` |
+| `url` | 空字符串、无凭据的 HTTPS 地址或以单个 `/` 开头的站内路径，最多 2048 字节 |
+| `image` | 空字符串、无凭据的 HTTPS 地址或 `assets/` 内已有位图的相对路径。填 `photos/cover.webp` 时，模板收到 `/theme-assets/<主题ID>/photos/cover.webp`。不能直接引用知识库路径 |
+| `repeater` | 对象数组，`maxItems` 必填且为 1–24，`fields` 声明 1–16 个子字段。不能嵌套重复组 |
+
+## 后台接口
+
+以下接口需要登录。`GET /admin/api/themes` 的 `themes[].hasSettings` 标识是否有设置项。
+
+- `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values` 和 `revision`。无设置项返回 404。
+- `PUT /admin/api/themes/{id}/settings` 用 `application/json` 提交 `{ "revision": "读取时返回的修订号", "values": { "showCards": false, "cards": [] } }`，成功后返回新的完整设置和修订号。`values` 是整份替换，省略的字段使用声明默认值，显式空字符串、空数组和 `false` 按字段类型保留。请求体最多 512 KiB，补全后的值最多 256 KiB。
+- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/posts/<ID>` 或 `/pages/<短地址>`。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。
+- 保存和草稿预览均会校验声明、值及试渲染结果。修订号过期返回 409，需重新读取后再编辑。
 
 ## 独立页面模板
 

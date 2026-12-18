@@ -72,6 +72,33 @@ code, pre { font-family: var(--mono); }
   .publication-filters select { max-width: none; }
 }
 .blog-template-actions a { display: inline-flex; align-items: center; min-height: 36px; white-space: nowrap; }
+#theme-settings { overflow-wrap: anywhere; }
+#theme-settings-fields, .theme-repeater { margin: 0; padding: 0; border: 0; }
+.theme-group { margin: 14px 0 0; padding: 4px 16px 12px; border: 1px solid var(--border); border-radius: 7px; }
+.theme-group legend { color: var(--heading); font-weight: 600; padding-inline: 5px; }
+.theme-setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 6px 20px; margin: 0; padding-block: 10px; }
+.theme-setting + .theme-setting { border-top: 1px solid var(--line); }
+.theme-setting-label small { display: block; color: var(--muted); font-size: 12px; white-space: pre-line; }
+.theme-setting input[type=checkbox] { justify-self: start; width: 18px; height: 18px; }
+.theme-setting input[type=color] { width: 80px; height: 38px; padding: 3px; cursor: pointer; }
+.theme-setting input[type=number] { max-width: 160px; }
+.theme-setting textarea { font-family: inherit; }
+.theme-repeater { margin-block: 10px; }
+.theme-repeater legend { padding: 0; }
+.theme-items { list-style: none; margin: 8px 0; padding: 0; }
+.theme-items li { margin-block: 10px; padding: 12px 14px 4px; background: var(--raised); border: 1px solid var(--border); border-radius: 7px; }
+.theme-item-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+.theme-item-actions strong { margin-inline-end: auto; }
+.theme-item-actions button, .theme-repeater > button { padding: 4px 9px; font-size: 13px; }
+.theme-setting-actions label { margin: 0 0 0 auto; }
+#theme-settings-path { width: auto; padding: 8px; }
+#theme-settings-state { color: var(--muted); font-size: 13px; }
+#theme-settings-output iframe { display: block; margin-top: 12px; width: 100%; height: clamp(320px, 65vh, 780px); border: 1px solid var(--border); border-radius: 7px; background: var(--paper); }
+@media (max-width: 680px) {
+  .theme-setting { grid-template-columns: minmax(0, 1fr); }
+  .theme-setting-actions label { margin: 4px 0 0; flex-basis: 100%; }
+  .theme-group { padding-inline: 10px; }
+}
 .field-note { color: var(--muted); font-size: 13px; margin: 6px 0 14px; }
 .settings-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; margin: 18px 0; }
 .settings-summary dt { color: var(--muted); }

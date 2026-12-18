@@ -1,17 +1,25 @@
 import { initPages } from "./pages.js";
+import { initThemeSettings } from "./theme-settings.mjs";
 import { isArmored, loginRedirect, passwordProblem, requireChallenge, signingControls } from "./recovery-controls.mjs";
 
 const $ = (id) => document.getElementById(id);
 const endpoint = "/admin/api/settings";
 let context, systemBusy = false, systemDirty = false, leaving = false, directory;
 
-async function request(url, { body, method = "GET" } = {}) {
+async function request(url, { body, method = "GET", html = false } = {}) {
   const response = await fetch(url, { cache: "no-store", method,
     ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
+  if (html && response.ok) {
+    if (response.redirected) throw new Error("会话已过期，请重新登录");
+    if (!/^text\/html\b/i.test(response.headers.get("Content-Type"))) throw new Error("服务器未返回页面预览");
+    return response.text();
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok || data === null) {
-    throw new Error(response.status === 401 ? "会话已过期，请重新登录" : data?.error || `请求失败（${response.status}）`);
+    const error = new Error(response.status === 401 ? "会话已过期，请重新登录" : data?.error || `请求失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -55,7 +63,7 @@ $("settings-form").onsubmit = async (event) => {
   error();
   const input = { mode: mode(), vault: $("vault-path").value.trim(), repository: $("repository-url").value.trim(), branch: $("repository-branch").value.trim(), username: $("git-username").value.trim(), token: $("git-token").value.trim(), clearToken: $("clear-token").checked };
   if (input.mode === "clone" && !input.token && context.tokenConfigured && !input.clearToken) { error("更换仓库请重新填写 Token，公开仓库请勾选清除已保存 Token"); $("git-token").focus(); return; }
-  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
+  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
   systemBusy = true;
   const controls = [...$("settings-form").querySelectorAll("input,button")].map((control) => [control, control.disabled]);
   controls.forEach(([control]) => { control.disabled = true; });
@@ -193,7 +201,7 @@ $("password-form").onsubmit = async (event) => {
   const problem = !currentPassword ? "请输入当前密码" : passwordProblem(newPassword, confirmation);
   alertAt("password-error", problem);
   if (problem) return;
-  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
+  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
   setAccountBusy(true);
   try {
     const result = await accountCall("/password", { currentPassword, newPassword, confirmation });
@@ -416,18 +424,26 @@ async function saveAppearance() {
 // Public blog templates are independent of the workbench palette above.
 const themeEndpoint = "/admin/api/themes";
 let themeCatalog, themeLoading = false, themeSaving = false;
+const themeSettings = initThemeSettings({ $, el, request, onChange: renderBlogThemeSelection });
+const selectedBlogTheme = () => themeCatalog?.themes.find(({ id }) => id === $("blog-template-select").value);
+const themePaths = () => ({ home: "/", post: themeCatalog?.previews?.post, page: themeCatalog?.previews?.page, archive: "/archives" });
 
 function renderBlogThemeSelection() {
   const select = $("blog-template-select");
-  const theme = themeCatalog?.themes.find(({ id }) => id === select.value);
+  const theme = selectedBlogTheme();
   const usable = Boolean(theme && !theme.error);
-  select.disabled = !themeCatalog?.themes.length || themeLoading || themeSaving;
-  $("blog-template-enable").disabled = !usable || themeLoading || themeSaving || theme.id === themeCatalog.active;
+  const pending = themeLoading || themeSaving || themeSettings.busy;
+  const editing = Boolean(themeSettings.id);
+  select.disabled = !themeCatalog?.themes.length || pending;
+  $("blog-template-settings").hidden = !usable || !theme.hasSettings;
+  $("blog-template-settings").disabled = pending || editing;
+  $("blog-template-settings").setAttribute("aria-expanded", String(editing));
+  $("blog-template-enable").disabled = !usable || pending || themeSettings.dirty || theme.id === themeCatalog.active;
   $("blog-template-enable").textContent = themeSaving ? "启用中…" : "启用主题";
   alertAt("blog-template-description", [theme?.version, theme?.description].filter(Boolean).join(" · "));
-  for (const [kind, path] of Object.entries({ home: "/", post: themeCatalog?.previews?.post, page: themeCatalog?.previews?.page })) {
+  for (const [kind, path] of Object.entries(themePaths())) {
     const link = $(`blog-template-preview-${kind}`);
-    link.hidden = !usable || !path || themeLoading || themeSaving;
+    link.hidden = !usable || !path || pending || editing;
     if (link.hidden) link.removeAttribute("href");
     else link.href = `/admin/theme-preview/${encodeURIComponent(theme.id)}?${new URLSearchParams({ path })}`;
   }
@@ -475,15 +491,23 @@ async function loadBlogThemes() {
 }
 
 $("blog-template-select").onchange = () => {
-  const theme = themeCatalog?.themes.find(({ id }) => id === $("blog-template-select").value);
-  alertAt("blog-template-error", theme?.error || "");
+  const select = $("blog-template-select");
+  if (themeSettings.id && themeSettings.id !== select.value && !themeSettings.close()) {
+    select.value = themeSettings.id;
+    return;
+  }
+  alertAt("blog-template-error", selectedBlogTheme()?.error || "");
   renderBlogThemeSelection();
+};
+$("blog-template-settings").onclick = () => {
+  if (!themeLoading && !themeSaving && !themeSettings.id) return themeSettings.open(selectedBlogTheme(), themePaths());
 };
 $("blog-template-retry").onclick = loadBlogThemes;
 $("blog-template-enable").onclick = async () => {
-  const id = $("blog-template-select").value;
-  const theme = themeCatalog?.themes.find((item) => item.id === id);
-  if (!theme || theme.error || themeLoading || themeSaving || id === themeCatalog.active) return;
+  const theme = selectedBlogTheme();
+  if (!theme || theme.error || themeLoading || themeSaving || themeSettings.busy || themeSettings.dirty || theme.id === themeCatalog.active) return;
+  const id = theme.id;
+  themeSettings.close();
   themeSaving = true;
   alertAt("blog-template-error");
   renderBlogThemeSelection();
@@ -1314,8 +1338,8 @@ document.querySelector(".settings-tabs").onkeydown = (event) => {
 };
 window.addEventListener("popstate", () => { if (context) showTab(selectedTab()); });
 
-function workInProgress() { return systemBusy || siteBusy || themeSaving || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
-function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty; }
+function workInProgress() { return systemBusy || siteBusy || themeSaving || themeSettings.busy || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
+function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty; }
 function canLeave() {
   if (workInProgress()) { alertAt("settings-notice", "正在保存或同步，请稍候"); return false; }
   return !hasDrafts() || window.confirm("还有未保存的设置，是否放弃修改？");

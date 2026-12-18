@@ -2,7 +2,6 @@ package web
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -34,11 +33,23 @@ var themeAssetTypes = map[string]string{
 
 var themeViews = []string{"index", "post", "page"}
 
+const themeAPIVersion = 2
+
+type themeManifest struct {
+	Name          string             `json:"name"`
+	Version       string             `json:"version"`
+	Description   string             `json:"description"`
+	APIVersion    int                `json:"apiVersion"`
+	Settings      *string            `json:"settings"`
+	PageTemplates []pageTemplateSpec `json:"pageTemplates"`
+}
+
 type publicThemeInfo struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Version     string `json:"version"`
 	Description string `json:"description"`
+	HasSettings bool   `json:"hasSettings"`
 	Error       string `json:"error,omitempty"`
 }
 
@@ -46,6 +57,10 @@ type publicTheme struct {
 	info          publicThemeInfo
 	tmpl          *template.Template
 	pageTemplates []pageTemplate
+	schema        themeSettingsSchema
+	// Request-local binding. Only options crosses the public template boundary.
+	values, options map[string]any
+	storeRevision   string
 }
 
 // Only these values cross the template boundary. Never embed publication or
@@ -74,6 +89,7 @@ type themePage struct {
 	UpdatedAt            time.Time
 }
 type themeData struct {
+	Options     map[string]any
 	Site        themeSite
 	Posts       []themePost
 	Post        *themePost
@@ -116,10 +132,28 @@ func themeFunctions(id string) template.FuncMap {
 	}
 }
 
-var builtinPublicTheme = publicTheme{
-	info: publicThemeInfo{ID: defaultPublicTheme, Name: "OB Journal", Version: "1", Description: "内置默认主题"},
-	tmpl: template.Must(template.New("public").Funcs(themeFunctions(defaultPublicTheme)).ParseFS(assets, "static/public.html")),
-}
+// Keep the built-in defaults immutable for error recovery, including when the
+// selected theme's own persisted settings cannot be loaded.
+var builtinPublicTheme = func() publicTheme {
+	raw, err := assets.ReadFile("static/default-theme.json")
+	if err != nil {
+		panic(err)
+	}
+	schema, err := parseThemeSettingsSchema(nil, raw)
+	if err != nil {
+		panic(err)
+	}
+	t := publicTheme{
+		info:   publicThemeInfo{ID: defaultPublicTheme, Name: "OB Journal", Version: "2", Description: "内置默认主题", HasSettings: true},
+		tmpl:   template.Must(template.New("public").Funcs(themeFunctions(defaultPublicTheme)).Option("missingkey=error").ParseFS(assets, "static/public.html")),
+		schema: schema,
+	}
+	t.values, t.options, err = schema.resolve(nil, defaultPublicTheme, nil)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}()
 
 func (a *App) themeDirectory() string { return filepath.Join(a.dataDir, "themes") }
 
@@ -177,7 +211,7 @@ func readThemeFile(root *os.Root, name string, limit int64) ([]byte, error) {
 
 func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 	if id == defaultPublicTheme {
-		return builtinPublicTheme, nil
+		return a.bindThemeSettings(builtinPublicTheme, nil)
 	}
 	theme := publicTheme{info: publicThemeInfo{ID: id, Name: id}}
 	root, err := a.openTheme(id)
@@ -189,19 +223,23 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 	if err != nil {
 		return theme, err
 	}
-	var manifest struct {
-		Name          string             `json:"name"`
-		Version       string             `json:"version"`
-		Description   string             `json:"description"`
-		APIVersion    int                `json:"apiVersion"`
-		PageTemplates []pageTemplateSpec `json:"pageTemplates"`
+	var manifest themeManifest
+	if err := decodeThemeJSON(data, &manifest); err != nil {
+		return theme, fmt.Errorf("theme.json: %w", err)
 	}
-	if json.Unmarshal(data, &manifest) != nil || strings.TrimSpace(manifest.Name) == "" || len(manifest.Name) > 160 || strings.TrimSpace(manifest.Version) == "" || len(manifest.Version) > 40 || len(manifest.Description) > 1000 {
+	if strings.TrimSpace(manifest.Name) == "" || len(manifest.Name) > 160 || strings.TrimSpace(manifest.Version) == "" || len(manifest.Version) > 40 || len(manifest.Description) > 1000 {
 		return theme, errors.New("theme.json 缺少有效的主题名称或版本")
 	}
 	theme.info = publicThemeInfo{ID: id, Name: manifest.Name, Version: manifest.Version, Description: manifest.Description}
-	if manifest.APIVersion != 1 {
-		return theme, errors.New("不支持的主题模板接口版本")
+	if manifest.APIVersion != themeAPIVersion {
+		return theme, fmt.Errorf("不支持的主题模板接口版本 %d，仅接受版本 %d", manifest.APIVersion, themeAPIVersion)
+	}
+	if manifest.Settings != nil {
+		theme.schema, err = loadThemeSettingsSchema(root, *manifest.Settings)
+		if err != nil {
+			return theme, err
+		}
+		theme.info.HasSettings = len(theme.schema.Groups) > 0
 	}
 	tmpl := template.New("public").Funcs(themeFunctions(id)).Option("missingkey=error")
 	parse := func(name string) error {
@@ -257,10 +295,11 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 		return theme, err
 	}
 	theme.tmpl = tmpl
-	return theme, nil
+	return a.bindThemeSettings(theme, root)
 }
 
 func (t publicTheme) execute(view string, data themeData) ([]byte, error) {
+	data.Options = t.options
 	var out bytes.Buffer
 	name := view
 	if t.info.ID != defaultPublicTheme {
@@ -383,7 +422,11 @@ func (a *App) serveThemeAsset(w http.ResponseWriter, r *http.Request) {
 func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 	active := a.publications.PublicTheme()
 	effective := defaultPublicTheme
-	list := []publicThemeInfo{builtinPublicTheme.info}
+	builtin, err := a.loadPublicTheme(defaultPublicTheme)
+	if err != nil {
+		builtin.info.Error = err.Error()
+	}
+	list := []publicThemeInfo{builtin.info}
 	entries, err := os.ReadDir(a.themeDirectory())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		fail(w, 500, "无法读取博客主题目录")
@@ -455,6 +498,9 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
+	if r.Method == http.MethodPost && !a.applyThemeDraft(w, r, &t) {
+		return
+	}
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)
 	target := r.URL.Query().Get("path")
@@ -484,10 +530,9 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) effectivePublicTheme() publicTheme {
 	if a.publications != nil {
-		if id := a.publications.PublicTheme(); id != defaultPublicTheme {
-			if candidate, err := a.loadPublicTheme(id); err == nil && candidate.validate() == nil {
-				return candidate
-			}
+		id := a.publications.PublicTheme()
+		if candidate, err := a.loadPublicTheme(id); err == nil && (id == defaultPublicTheme || candidate.validate() == nil) {
+			return candidate
 		}
 	}
 	return builtinPublicTheme

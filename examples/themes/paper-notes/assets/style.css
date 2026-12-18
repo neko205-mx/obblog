@@ -48,6 +48,9 @@ body.paper-notes {
 .paper-archive time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .paper-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .65rem; padding-block: 1.3rem; color: var(--muted); font-size: .85rem; }
 .paper-skip { position: absolute; inset: .5rem auto auto .5rem; padding: .4rem .8rem; background: var(--paper); transform: translateY(-160%); z-index: 1; }
+.paper-social { display: flex; flex-wrap: wrap; gap: .4rem 1rem; overflow-wrap: anywhere; }
+.paper-social a { color: var(--accent-ui); text-underline-offset: .2em; }
+.paper-social a::before { content: ''; display: inline-block; width: .5em; height: .5em; border-radius: 50%; background: var(--marker); margin-right: .4em; }
 .paper-skip:focus { transform: none; }
 @media (max-width: 640px) {
   .paper-reading:has(.paper-outline) { grid-template-columns: minmax(0, 1fr); }

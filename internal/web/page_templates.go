@@ -143,6 +143,8 @@ func (a *App) acceptsPageTemplate(id string) bool {
 }
 
 func (t publicTheme) executePageFragment(item pageTemplate, data themeData) (template.HTML, error) {
+	// The editor can preview a fragment without executing the outer page.
+	data.Options = t.options
 	var body bytes.Buffer
 	if err := t.tmpl.ExecuteTemplate(&body, item.fragment, data); err != nil {
 		return "", err

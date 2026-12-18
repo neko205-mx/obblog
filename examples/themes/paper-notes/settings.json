@@ -1,0 +1,26 @@
+{
+  "groups": [
+    {
+      "id": "reading",
+      "title": "阅读版式",
+      "fields": [
+        {"id": "showOutline", "label": "显示文章和独立页目录", "type": "boolean", "default": true},
+        {"id": "fontSize", "label": "正文字号（像素）", "type": "number", "min": 14, "max": 24, "default": 16}
+      ]
+    },
+    {
+      "id": "footer",
+      "title": "页脚",
+      "fields": [
+        {"id": "markerColor", "label": "链接标记颜色", "type": "color", "default": "#406c50"},
+        {
+          "id": "social", "label": "社交链接", "type": "repeater", "maxItems": 8, "default": [],
+          "fields": [
+            {"id": "label", "label": "名称", "type": "text", "default": ""},
+            {"id": "link", "label": "链接", "type": "url", "default": ""}
+          ]
+        }
+      ]
+    }
+  ]
+}

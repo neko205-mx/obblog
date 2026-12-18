@@ -1,0 +1,13 @@
+{
+  "groups": [
+    {
+      "id": "reading",
+      "title": "首页与阅读",
+      "fields": [
+        {"id": "notice", "label": "首页公告", "type": "text", "default": ""},
+        {"id": "showExcerpts", "label": "首页显示文章摘要", "type": "boolean", "default": true},
+        {"id": "showOutline", "label": "文章和独立页显示目录", "type": "boolean", "default": true}
+      ]
+    }
+  ]
+}

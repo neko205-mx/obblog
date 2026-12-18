@@ -68,6 +68,16 @@ a:hover { text-decoration-thickness: 2px; }
 .journal-back { display: inline-block; margin-bottom: .75rem; font-size: .875rem; }
 .journal-meta { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .875rem; }
 
+.journal-notice { white-space: pre-line; padding: .75rem 1rem; margin-bottom: 1.5rem; background: var(--journal-tint); }
+.journal-featured { margin-bottom: 2rem; }
+.journal-featured h2 { font-size: 1.125rem; }
+.journal-cards { display: grid; gap: 1rem; }
+.journal-cards-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.journal-cards a { border: 1px solid var(--journal-line); text-decoration: none; }
+.journal-cards a:hover { background: var(--journal-tint); }
+.journal-cards img { display: block; width: 100%; aspect-ratio: 16 / 7; object-fit: cover; }
+.journal-cards span { display: block; padding: .75rem 1rem; }
+
 .journal-row {
   display: grid;
   grid-template-columns: 8rem minmax(0, 1fr);

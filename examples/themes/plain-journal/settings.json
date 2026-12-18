@@ -1,0 +1,32 @@
+{
+  "groups": [
+    {
+      "id": "home",
+      "title": "首页",
+      "fields": [
+        {"id": "notice", "label": "公告", "type": "textarea", "default": "", "description": "留空时隐藏，可分行。"},
+        {"id": "showExcerpts", "label": "显示文章摘要", "type": "boolean", "default": true}
+      ]
+    },
+    {
+      "id": "recommendations",
+      "title": "首页推荐",
+      "fields": [
+        {"id": "featuredTitle", "label": "栏目标题", "type": "text", "default": "推荐阅读"},
+        {"id": "layout", "label": "排列方式", "type": "select", "default": "grid", "choices": [
+          {"value": "grid", "label": "网格"},
+          {"value": "list", "label": "单列"}
+        ]},
+        {
+          "id": "featured", "label": "推荐卡片", "type": "repeater", "maxItems": 12, "default": [],
+          "description": "按此顺序展示，图片可留空。",
+          "fields": [
+            {"id": "title", "label": "标题", "type": "text", "default": "文章归档"},
+            {"id": "link", "label": "链接", "type": "url", "default": "/archives"},
+            {"id": "image", "label": "图片", "type": "image", "default": ""}
+          ]
+        }
+      ]
+    }
+  ]
+}

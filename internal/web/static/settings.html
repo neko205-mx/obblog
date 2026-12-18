@@ -54,9 +54,32 @@
           <a id="blog-template-preview-home" target="_blank" rel="noopener noreferrer" hidden>预览首页 ↗</a>
           <a id="blog-template-preview-post" target="_blank" rel="noopener noreferrer" hidden>预览文章 ↗</a>
           <a id="blog-template-preview-page" target="_blank" rel="noopener noreferrer" hidden>预览独立页 ↗</a>
+          <a id="blog-template-preview-archive" target="_blank" rel="noopener noreferrer" hidden>预览归档 ↗</a>
+          <button type="button" id="blog-template-settings" aria-expanded="false" aria-controls="theme-settings" hidden>主题设置</button>
           <button type="button" id="blog-template-enable" class="save-button" disabled>启用主题</button>
           <button type="button" id="blog-template-retry" hidden>重新读取</button>
         </div>
+        <section id="theme-settings" class="settings-section" aria-labelledby="theme-settings-title" hidden>
+          <div class="section-heading">
+            <h4 id="theme-settings-title" tabindex="-1">主题设置</h4>
+            <button id="theme-settings-cancel" class="quiet-button" type="button">取消并关闭</button>
+          </div>
+          <p class="field-note">预览使用当前草稿。保存只更新这个主题的设置，不会切换主题。</p>
+          <form id="theme-settings-form" autocomplete="off" hidden>
+            <fieldset id="theme-settings-fields" aria-labelledby="theme-settings-title"></fieldset>
+            <div class="settings-actions theme-setting-actions">
+              <button type="submit" id="theme-settings-save" class="save-button" disabled>保存设置</button>
+              <button type="button" id="theme-settings-reset">恢复默认</button>
+              <label for="theme-settings-path">预览页面</label>
+              <select id="theme-settings-path"></select>
+              <button type="button" id="theme-settings-preview" aria-controls="theme-settings-output">预览草稿</button>
+            </div>
+          </form>
+          <p id="theme-settings-state" role="status"></p>
+          <p id="theme-settings-error" class="settings-error" role="alert" hidden></p>
+          <button type="button" id="theme-settings-reload" hidden>重新读取</button>
+          <div id="theme-settings-output"></div>
+        </section>
       </section>
     </section>
     <section class="settings-panel" id="settings-general" role="tabpanel" aria-labelledby="tab-general" hidden>

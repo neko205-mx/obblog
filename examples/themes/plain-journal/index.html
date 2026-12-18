@@ -12,13 +12,27 @@
       <h1>{{.Site.Title}}</h1>
       {{with .Site.Description}}<p>{{.}}</p>{{end}}
     </header>
+    {{with .Options.notice}}<aside class="journal-notice">{{.}}</aside>{{end}}
+    {{with .Options.featured}}
+    <section class="journal-featured" aria-label="首页推荐">
+      {{with $.Options.featuredTitle}}<h2>{{.}}</h2>{{end}}
+      <div class="journal-cards journal-cards-{{$.Options.layout}}">
+        {{range .}}
+        <a href="{{.link}}">
+          {{with .image}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+          <span>{{if .title}}{{.title}}{{else}}{{.link}}{{end}}</span>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
     <section aria-label="文章列表">
       {{range .Posts}}
       <article class="journal-row">
         <time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>
         <div>
           <h2><a href="{{.URL}}">{{.Title}}</a></h2>
-          {{with .Excerpt}}<p>{{.}}</p>{{end}}
+          {{if $.Options.showExcerpts}}{{with .Excerpt}}<p>{{.}}</p>{{end}}{{end}}
         </div>
       </article>
       {{else}}

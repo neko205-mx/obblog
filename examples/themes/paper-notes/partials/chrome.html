@@ -19,12 +19,20 @@
 </div></header>
 {{end}}
 {{define "paper-footer"}}
-<footer class="paper-wrap paper-footer"><span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span><a href="#top">返回顶部 ↑</a></footer>
+<footer class="paper-wrap paper-footer">
+  <span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span>
+  {{with .Options.social}}
+  <nav class="paper-social" aria-label="社交链接" style="--marker: {{$.Options.markerColor}}">
+    {{range .}}{{if .link}}<a href="{{.link}}">{{if .label}}{{.label}}{{else}}{{.link}}{{end}}</a>{{end}}{{end}}
+  </nav>
+  {{end}}
+  <a href="#top">返回顶部 ↑</a>
+</footer>
 {{end}}
 {{define "paper-content"}}
 <div class="paper-reading">
-  <article class="article-body">{{.Content}}</article>
-  {{with .Headings}}<aside class="paper-outline" aria-label="文章目录"><details open><summary>目录</summary><ul>
+  <article class="article-body" style="font-size: {{.Options.fontSize}}px">{{.Content}}</article>
+  {{with and .Options.showOutline .Headings}}<aside class="paper-outline" aria-label="文章目录"><details open><summary>目录</summary><ul>
     {{range .}}<li class="paper-level-{{.Level}}"><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}
   </ul></details></aside>{{end}}
 </div>

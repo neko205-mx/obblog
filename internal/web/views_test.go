@@ -39,8 +39,8 @@ func TestViewHierarchyAndPreviewIsolation(t *testing.T) {
 		if live.Code != status || candidate.Code != status || !strings.Contains(live.Body.String(), match) || !strings.Contains(candidate.Body.String(), match) {
 			t.Fatalf("%s: %d %s / %d %s", path, live.Code, live.Body.String(), candidate.Code, candidate.Body.String())
 		}
-		if candidate.Header().Get("Content-Security-Policy") != externalThemeCSP {
-			t.Fatal("missing preview sandbox")
+		if candidate.Header().Get("Content-Security-Policy") != siteCSP {
+			t.Fatal("preview should use the same browser policy as the site")
 		}
 	}
 	check("/archives?category=Group0", 200, "archive-heading")
@@ -69,7 +69,7 @@ func TestViewHierarchyAndPreviewIsolation(t *testing.T) {
 	for _, path := range []string{"/archives?page=-1", "/?limit=101", "/author?limit=0", "/posts/missing?x=y"} {
 		check(path, 400, "error")
 	}
-	if w := publicGet(a, "/unknown/path"); w.Code != 404 || w.Body.String() != "view=404" || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
+	if w := publicGet(a, "/unknown/path"); w.Code != 404 || w.Body.String() != "view=404" || w.Header().Get("Content-Security-Policy") != siteCSP {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	for _, path := range []string{"/admin/", "/admin/api/blog", "/api/posts", "/install", "//example.org/", "https://example.org/", "/pages/%2e%2e", "/media/a/b", "/theme-assets/layout/x.css", "/healthz"} {
@@ -143,20 +143,20 @@ func TestFullLayoutTimelineAndMissingTemplate(t *testing.T) {
 	}
 	in := map[string]any{"title": "My chronology", "slug": "history", "template": item.ID, "source": "Lead body", "fieldTheme": "paper-notes", "fields": map[string]any{"showWords": false, "subtitle": "History description"}}
 	draft := decodePageResponse[struct {
-		SandboxHTML, HTML string
+		PreviewHTML, HTML string
 		FullPage          bool
 	}](t, editRequest(h, "POST", pagesAPI+"/preview", in), 200)
-	if !draft.FullPage || !strings.Contains(draft.SandboxHTML, "History description") || strings.Contains(draft.HTML, "timeline.css") || publicGet(a, "/pages/history").Code != 404 {
+	if !draft.FullPage || !strings.Contains(draft.PreviewHTML, "History description") || strings.Contains(draft.HTML, "timeline.css") || publicGet(a, "/pages/history").Code != 404 {
 		t.Fatal(draft)
 	}
 	page := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, in), 201)
 	first := publicGet(a, page.URL)
-	for _, body := range []string{first.Body.String(), draft.SandboxHTML} {
+	for _, body := range []string{first.Body.String(), draft.PreviewHTML} {
 		if strings.Count(body, "<!doctype html>") != 1 || !strings.Contains(body, "/theme-assets/paper-notes/timeline.css") || !strings.Contains(body, "Lead body") || strings.Contains(body, "<small>") || !strings.Contains(body, "2025-01") || strings.Contains(body, posts[2].URL) {
 			t.Fatal(body)
 		}
 	}
-	if first.Code != 200 || first.Header().Get("Content-Security-Policy") != externalThemeCSP {
+	if first.Code != 200 || first.Header().Get("Content-Security-Policy") != siteCSP {
 		t.Fatal(first.Code, first.Header())
 	}
 	next := queryNav(t, first.Body.String(), "next")

@@ -8,34 +8,9 @@
 
 首次访问 `/install`，设置管理员密码并选择知识库。无需安装码，建议完成安装后再开放公网。部署 HTTPS 反向代理时，转发至 `127.0.0.1:8080`，由代理覆盖 `X-Forwarded-Proto`。安装后从 `/admin/` 登录。
 
-## 公开站与后台分离
+## 安装主题
 
-不传分源参数时，公开博客与后台共用一个源。**默认不执行外部主题的 JavaScript**，仍可使用主题样式、文章查询和普通链接。要使用 [Paper Notes 的交互功能](themes.md#交互主题)，给同一个进程配置两个不同的主机，重启后再由站长授权。
-
-本地试用（从仓库根目录启动，使用独立数据目录）：
-
-```bash
-mkdir -p data-interactive/themes
-cp -R examples/themes/paper-notes data-interactive/themes/
-go run . -data ./data-interactive -addr 127.0.0.1:8080 \
-  -admin-origin http://127.0.0.1:8080 \
-  -public-origin http://localhost:8080
-```
-
-打开 `http://127.0.0.1:8080/install` 安装，从 `http://127.0.0.1:8080/admin/` 登录，公开站为 `http://localhost:8080/`。两个地址的主机名必须不同，**仅改端口不够**，因为 Cookie 不按端口分区。仅本机回环 IP 和 `localhost` 允许 HTTP。两个参数必须一起提供，协议相同，域名使用小写，省略默认端口，不带凭据、路径、末尾斜杠、查询或片段。
-
-生产示例：
-
-```bash
-./bin/obblog -data ./data -addr 127.0.0.1:8080 \
-  -public-origin https://blog.example.com \
-  -admin-origin https://manage.example.com
-```
-
-- 两个域名的 HTTPS 由反向代理终止，均转发到此进程。每个虚拟主机只接受对应域名，保留外部 `Host`（含非默认端口），覆盖 `X-Forwarded-Proto: https`，保留浏览器的 `Origin`，禁止对外直接访问后端。不要把公开域名的请求改写成管理域名。若使用代理缓存，不能跨主机共享内容，须遵守 `Cache-Control: no-store`。
-- 分源判断仅信任回环对端的协议头。容器等场景可另用 `-trusted-origin-proxy PROXY_IP` 指定一个实际代理对端。此项不自动授予 PGP 恢复代理信任；如需密码恢复，另按下文配置 `-trusted-recovery-proxy`，并核对已绑定的管理源。迁移时先在新管理源上重新验证登录及恢复设置。
-- 公开主机只提供只读发布内容和主题资源，不提供安装、管理、恢复接口。管理主机处理登录、写入和静态预览，查看已发布页面时跳转到公开主机。HTTPS 分源的会话与恢复 Cookie 使用 `__Host-` 前缀，管理写请求必须带唯一且完全匹配管理源的 `Origin`。未知来源返回 421，本机健康检查 `/healthz` 除外。
-- 同源模式不会执行以前授权的脚本。若需永久停用某主题的交互，先在「外观」撤销授权；不要在同一域名上混用不同信任级别的应用。
+公开站、管理后台和[交互主题](themes.md#交互主题)共用同一个服务和域名。将主题目录复制到 `<数据目录>/themes/`，进入「外观 → 博客主题」预览并启用即可。容器部署使用 `/data/themes/`，不需要另开端口或配置额外代理。
 
 ## 知识库与 Git
 

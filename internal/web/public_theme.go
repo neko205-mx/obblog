@@ -21,13 +21,10 @@ import (
 
 const defaultPublicTheme = "default"
 
-// An installed theme is trusted local HTML, not trusted application code.
-// In particular it must never execute script with the administrator's origin.
-const externalThemeCSP = "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; media-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox"
-
 var publicThemeID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 var themeAssetPath = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_./-]{0,255}$`)
 var themeAssetTypes = map[string]string{
+	".mjs": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
 }
 
@@ -50,20 +47,17 @@ type themeManifest struct {
 }
 
 type publicThemeInfo struct {
-	Modules        []string `json:"modules,omitempty"`
-	ScriptRevision string   `json:"scriptRevision,omitempty"`
-	ScriptsEnabled bool     `json:"scriptsEnabled"`
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Version        string   `json:"version"`
-	Description    string   `json:"description"`
-	HasSettings    bool     `json:"hasSettings"`
-	Error          string   `json:"error,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	HasSettings bool   `json:"hasSettings"`
+	Error       string `json:"error,omitempty"`
 }
 
 type publicTheme struct {
-	bundle                 themeBundle
-	readerOrigin           string
+	resources              []themeResource
+	publicOptions          []string
 	menus                  []menuLocation
 	postFields, pageFields contentFields
 	info                   publicThemeInfo
@@ -110,7 +104,6 @@ type themePage struct {
 }
 type themeData struct {
 	Media                  map[string]string
-	Isolated               bool
 	View                   string
 	Menus                  map[string][]themeMenuItem
 	PrimaryBound           bool
@@ -351,7 +344,7 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 	theme.tmpl = tmpl
 	theme, err = a.bindThemeSettings(theme, root)
 	if err == nil {
-		err = a.loadBundle(root, &theme, manifest, data)
+		err = theme.loadResources(root, manifest)
 	}
 	return theme, err
 }
@@ -490,6 +483,7 @@ func validAssetPath(name string) bool {
 	}
 	return true
 }
+
 func themeAssetType(name string) string {
 	if !validAssetPath(name) {
 		return ""
@@ -577,7 +571,7 @@ func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	previews := a.publicQuery().previewTargets()
-	respond(w, map[string]any{"publicOrigin": a.origins.public, "active": active, "effective": effective, "themes": list, "previews": previews})
+	respond(w, map[string]any{"active": active, "effective": effective, "themes": list, "previews": previews})
 }
 
 func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
@@ -604,10 +598,6 @@ func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 	t, err := a.loadPublicTheme(r.PathValue("id"))
-	if readerRequest(r) && (err != nil || !t.info.ScriptsEnabled || t.validate() != nil) {
-		http.NotFound(w, r)
-		return
-	}
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
@@ -616,7 +606,6 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	w.Header().Set("Content-Security-Policy", externalThemeCSP)
 	u, err := previewTarget(r)
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -643,22 +632,15 @@ func (a *App) publicThemeFor(id string) publicTheme {
 	return builtinPublicTheme
 }
 
-func (a *App) themeForRequest(r *http.Request, q *PublicQuery, preview *publicTheme) publicTheme {
-	var t publicTheme
+func (a *App) themeForRequest(q *PublicQuery, preview *publicTheme) publicTheme {
 	if preview != nil {
-		t = *preview
-	} else {
-		t = a.publicThemeFor(q.blog.PublicTheme)
+		return *preview
 	}
-	if readerRequest(r) {
-		t.readerOrigin = a.origins.public
-	}
-	return t
+	return a.publicThemeFor(q.blog.PublicTheme)
 }
 
 func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool, q *PublicQuery) {
 	data.View = view
-	data.Isolated = t.readerOrigin != ""
 	// Missing optional layouts use built-in markup but keep the currently
 	// selected theme's menu bindings, never another theme's saved menu.
 	t.bindNavigation(&data, q)
@@ -669,7 +651,7 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 		body, err = bound.execute(entry, data)
 	}
 	if err != nil && !preview && t.info.ID != defaultPublicTheme {
-		// data still contains only safe Markdown, not untrusted theme markup.
+		// Render the original Markdown, not the partially rendered layout.
 		t, entry = builtinPublicTheme.resolveView(view)
 		if data.Page != nil {
 			page := *data.Page
@@ -679,17 +661,14 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 		body, err = t.execute(entry, data)
 	}
 	if err != nil {
-		if preview && !data.Isolated {
+		if preview {
 			fail(w, 400, fmt.Sprintf("主题预览失败：%v", err))
 		} else {
 			fail(w, 500, "页面渲染失败")
 		}
 		return
 	}
-	if preview || t.info.ID != defaultPublicTheme {
-		w.Header().Set("Content-Security-Policy", externalThemeCSP)
-	}
-	body = t.enhance(w, body, view, preview)
+	body = t.enhance(body, view, preview)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if view == "404" {
 		w.WriteHeader(http.StatusNotFound)

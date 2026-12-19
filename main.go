@@ -18,7 +18,6 @@ import (
 )
 
 type startOptions struct {
-	PublicOrigin, AdminOrigin, OriginProxy       string
 	Data, Addr, TestSource, TrustedRecoveryProxy string
 	Test                                         bool
 }
@@ -27,9 +26,6 @@ func main() {
 	options := startOptions{}
 	flag.StringVar(&options.Data, "data", "./data", "Persistent installation/configuration directory")
 	flag.StringVar(&options.Addr, "addr", "127.0.0.1:8080", "HTTP listen address")
-	flag.StringVar(&options.PublicOrigin, "public-origin", "", "Public reader origin (requires a separate -admin-origin host)")
-	flag.StringVar(&options.AdminOrigin, "admin-origin", "", "Management and installer origin")
-	flag.StringVar(&options.OriginProxy, "trusted-origin-proxy", "", "Additional proxy peer IP trusted for X-Forwarded-Proto in split-origin mode")
 	flag.StringVar(&options.TrustedRecoveryProxy, "trusted-recovery-proxy", "", "Additional trusted peer IP for HTTPS password recovery behind a private reverse proxy")
 	flag.StringVar(&options.TestSource, "test-source", "", "With -test, preselect a read-only import source")
 	flag.BoolVar(&options.Test, "test", false, "Use a disposable test installation and remove all its data on shutdown")
@@ -83,9 +79,6 @@ func run(parent context.Context, options startOptions) (result error) {
 	if recoveryProxy.IsValid() {
 		runtime.SetTrustedRecoveryProxy(recoveryProxy)
 	}
-	if err := runtime.ConfigureOrigins(options.PublicOrigin, options.AdminOrigin, options.OriginProxy); err != nil {
-		return err
-	}
 	if options.Test {
 		log.Print("测试模式")
 		go func() {
@@ -111,11 +104,7 @@ func run(parent context.Context, options startOptions) (result error) {
 			shutdownErr = errors.Join(err, server.Close())
 		}
 	}()
-	if options.PublicOrigin != "" {
-		log.Printf("OB Vault: %s/ (admin: %s/admin/; installer: %s/install)", options.PublicOrigin, options.AdminOrigin, options.AdminOrigin)
-	} else {
-		log.Printf("OB Vault: http://%s/ (admin: /admin/; installer: /install)", options.Addr)
-	}
+	log.Printf("OB Vault: http://%s/ (admin: /admin/; installer: /install)", options.Addr)
 	serveErr := server.ListenAndServe()
 	if errors.Is(serveErr, http.ErrServerClosed) {
 		serveErr = nil

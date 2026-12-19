@@ -210,9 +210,9 @@ func TestPageFragmentQueryScope(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	input := map[string]string{"slug": "links", "title": "Links", "source": "Page text", "template": "feed/sample"}
-	preview := decodePageResponse[struct{ SandboxHTML string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
-	if len(publicPostIDTokens(preview.SandboxHTML)) != 3 {
-		t.Fatal(preview.SandboxHTML)
+	preview := decodePageResponse[struct{ PreviewHTML string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
+	if len(publicPostIDTokens(preview.PreviewHTML)) != 3 {
+		t.Fatal(preview.PreviewHTML)
 	}
 	page := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, input), 201)
 	for _, w := range []string{publicGet(a, page.URL).Body.String(), editRequest(h, "GET", "/admin/theme-preview/feed?path="+url.QueryEscape(page.URL), nil).Body.String()} {

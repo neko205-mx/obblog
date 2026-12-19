@@ -1,10 +1,9 @@
-// This module is served only by the isolated reader. The configuration is
-// rendered with the document, so a preview never needs an admin API call.
+// The page provides the same module configuration in preview and on the site.
 const detail = /^\/api\/(?:posts\/[a-f0-9]{32}(?:\/related)?|(?:pages|menus)\/[a-z0-9-]{1,64})$/;
 const lists = new Set(["/api/posts", "/api/pages", "/api/archives", "/api/tags", "/api/categories", "/api/stats", "/api/search"]);
 export async function query(path, params = {}, { signal } = {}) {
   if (typeof path !== "string" || (!lists.has(path) && !detail.test(path))) throw new TypeError("不是公开查询接口");
-  const url = new URL(path, location.origin);
+  const url = new URL(path, globalThis.origin || location.origin);
   url.search = new URLSearchParams(params);
   const response = await fetch(url, { signal, credentials: "omit", redirect: "error", headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`查询失败 (${response.status})`);
@@ -29,14 +28,7 @@ export function pageURL(href, base) {
 
 function readConfig(doc) {
   const node = doc.querySelector('script#ob-theme-client[src="/theme-client.mjs"][type="module"]');
-  const data = JSON.parse(node.dataset.config);
-  if (!/^[a-z0-9-]{1,64}$/.test(data.theme) || !/^[a-f0-9]{64}$/.test(data.revision)) throw new Error("无效的主题标识");
-  const prefix = `/theme-modules/${data.theme}/${data.revision}/`;
-  for (const src of data.modules) {
-    const u = new URL(src, location.origin);
-    if (u.origin !== location.origin || !u.pathname.startsWith(prefix) || u.pathname !== src || !src.endsWith(".mjs")) throw new Error("无效的模块地址");
-  }
-  return freeze(data);
+  return freeze(JSON.parse(node.dataset.config));
 }
 
 function region(doc) {

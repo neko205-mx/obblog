@@ -89,12 +89,12 @@ func (a *App) publicView(w http.ResponseWriter, r *http.Request) {
 func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, preview *publicTheme) {
 	prefix, value, split := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
 	switch prefix {
-	case "admin", "install", "api", "theme-assets", "theme-media", "theme-preview", "theme-client.mjs", "theme-modules", "media", "site-media", "healthz":
+	case "admin", "install", "api", "theme-assets", "theme-media", "media", "site-media", "healthz":
 		http.NotFound(w, r)
 		return
 	}
 	if u.Path == "/" || u.Path == archivePath || u.Path == "/author" {
-		a.renderPostList(w, r, u.Path, u.RawQuery, preview)
+		a.renderPostList(w, u.Path, u.RawQuery, preview)
 		return
 	}
 	isDetail := split && value != "" && !strings.Contains(value, "/") && (prefix == "pages" || prefix == "posts")
@@ -107,7 +107,7 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 		return
 	}
 	q := a.publicQuery()
-	t := a.themeForRequest(r, q, preview)
+	t := a.themeForRequest(q, preview)
 	q.postFields = t.postFields
 	if !isDetail {
 		writeThemedPage(w, "404", newThemeData(q.blog), t, preview != nil, q)
@@ -128,7 +128,7 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 				return
 			}
 			if preview != nil {
-				data.Pagination.wrapPreview(t)
+				data.Pagination.wrapPreview(t.info.ID)
 			}
 		}
 	}
@@ -142,14 +142,10 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 	writeThemedPage(w, view, data, t, preview != nil, q)
 }
 
-func (p *pagination) wrapPreview(t publicTheme) {
-	prefix := "/admin/theme-preview/"
-	if t.readerOrigin != "" {
-		prefix = "/theme-preview/"
-	}
+func (p *pagination) wrapPreview(id string) {
 	for _, link := range []*string{&p.PrevURL, &p.NextURL} {
 		if *link != "" {
-			*link = prefix + t.info.ID + "?path=" + url.QueryEscape(*link)
+			*link = "/admin/theme-preview/" + id + "?path=" + url.QueryEscape(*link)
 		}
 	}
 }

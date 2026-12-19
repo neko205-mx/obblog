@@ -13,7 +13,7 @@
       "id": "footer",
       "title": "页脚",
       "fields": [
-        {"id": "audioURL", "label": "音频直链", "description": "HTTPS 或站内音频地址。只在授权交互后显示播放器，不自动播放。", "type": "url", "default": ""},
+        {"id": "audioURL", "label": "音频直链", "description": "HTTPS 或站内音频地址。填写后显示播放器，不自动播放。", "type": "url", "default": ""},
         {"id": "markerColor", "label": "链接标记颜色", "type": "color", "default": "#406c50"},
         {
           "id": "social", "label": "社交链接", "type": "repeater", "maxItems": 8, "default": [],

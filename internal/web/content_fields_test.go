@@ -174,8 +174,8 @@ func TestPageContentFields(t *testing.T) {
 	media := decodePageResponse[publication.SiteImage](t, uploadSiteFixture(t, h, bitmapFixture(t)), 201)
 	fields := map[string]any{"subtitle": "Journal subtitle", "bio": "<b>Profile</b>", "banner": media.URL}
 	input := map[string]any{"slug": "about", "title": "About", "source": "Content", "template": "plain-journal/profile", "fieldTheme": id, "fields": fields}
-	preview := decodePageResponse[struct{ SandboxHTML string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
-	if !strings.Contains(preview.SandboxHTML, "&lt;b&gt;Profile&lt;/b&gt;") || publicGet(a, "/pages/about").Code != 404 {
+	preview := decodePageResponse[struct{ PreviewHTML string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
+	if !strings.Contains(preview.PreviewHTML, "&lt;b&gt;Profile&lt;/b&gt;") || publicGet(a, "/pages/about").Code != 404 {
 		t.Fatal(preview)
 	}
 	created := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, input), 201)

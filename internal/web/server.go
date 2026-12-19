@@ -29,8 +29,6 @@ import (
 var assets embed.FS
 
 type App struct {
-	origins      siteOrigins
-	reader       http.Handler
 	vault        *vault.Vault
 	testMode     bool
 	auth         authentication
@@ -116,7 +114,6 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("POST /api/themes", a.activateTheme)
 	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
 	private.HandleFunc("PUT /api/themes/{id}/settings", a.themeSettings)
-	private.HandleFunc("PUT /api/themes/{id}/scripts", a.setThemeScripts)
 	private.HandleFunc("GET /theme-preview/{id}", a.previewTheme)
 	private.HandleFunc("POST /theme-preview/{id}", a.previewTheme)
 	private.HandleFunc("GET /api/pages", a.listStandalonePages)
@@ -175,6 +172,9 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 	}
 }
 
+// Installed themes and the workbench use the same browser policy.
+const siteCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
 func protect(next http.Handler) http.Handler {
 	crossOrigin := http.NewCrossOriginProtection()
 	crossOrigin.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +191,7 @@ func protect(next http.Handler) http.Handler {
 		// The public blog injects one <style> block carrying the saved accent, so
 		// style-src has to allow inline stylesheets. Scripts stay restricted to
 		// 'self' and no script nonce or 'unsafe-inline' is granted.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", siteCSP)
 		protected.ServeHTTP(w, r)
 	})
 }

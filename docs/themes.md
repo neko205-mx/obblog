@@ -1,6 +1,6 @@
 # 博客主题
 
-将可信主题目录放入 `<数据目录>/themes/`，确保服务用户可读，在「外观」中预览并启用。主题只改变公开页面。主题失效时使用内置主题，不改正文。
+管理员手动将主题目录放入 `<数据目录>/themes/`，确保服务用户可读，在「外观」中预览并启用。主题失效时使用内置主题，不改正文。
 
 ```bash
 mkdir -p data/themes
@@ -46,13 +46,21 @@ cp -R examples/themes/plain-journal data/themes/
 | `page.html` | `.Page`、`.Content`、`.Headings` |
 | `archive.html`（可选） | `.Posts`、`.Pagination`、`.Archive`（`Stats`、`Tags`、`Categories`、`Years`、`Matches`、`Filtered`）；未提供时使用内置归档 |
 
-公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。不要手写脚本标签或依赖表单提交。外部主题默认无脚本，需要交互时声明下面的模块。
+公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。使用下方的资源声明加载交互模块。
 
 ## 交互主题
 
-先按[双源部署说明](installation.md#公开站与后台分离)设置两个主机。在「外观 → 博客主题」选择 Paper Notes，核对模块后点「授权脚本」。**启用主题和授权脚本是两个独立操作**。可在启用前从「在公开站交互预览」检查已保存的配置和已发布内容；交互预览网址可公开访问，不传管理会话或草稿。普通管理预览、独立页草稿和主题设置草稿始终不执行主题脚本。
+管理员手动安装的主题与后台代码具有同等优先级和可信度。一个服务、一个域名即可运行，选择主题时可以直接预览交互，启用后自动加载声明的模块。更新模块后刷新页面即可。安装或更新主题相当于部署站点代码；只有后台登录用户才能使用管理功能，公开查询仍只返回已发布内容。
 
-授权按发布站点、主题 ID、清单原始内容和各模块内容保存。更新清单或模块后，旧许可不适用于新内容，需重新检查并授权。撤销后新请求不再提供模块，已载入的页面需刷新。只授权可信代码：模块能访问公开页面和该公开站的浏览器存储，它不是隔离于其他公开站内容的沙箱。不要将凭据、草稿或私有配置放进主题。
+以 Paper Notes 为例，在仓库根目录执行：
+
+```bash
+mkdir -p data/themes
+cp -R examples/themes/paper-notes data/themes/
+go run .
+```
+
+在「外观 → 博客主题」选择 Paper Notes，点「预览首页」或「启用主题」。主题设置草稿也在独立的预览框中加载，不会替换当前生效主题。
 
 ### 资源声明
 
@@ -77,8 +85,8 @@ cp -R examples/themes/plain-journal data/themes/
 
 - `style`：本地 `.css`，由服务端加入页面，脚本关闭时仍有效。
 - `media`：`.mp3`、`.ogg`、`.wav`、`.m4a`、`.mp4`、`.webm`。用 `{{index .Media "audio/intro.ogg"}}` 或 `config.media["audio/intro.ogg"]` 获取公开地址，支持 Range 播放。仅声明的文件可经 `/theme-media/<主题ID>/<路径>` 读取。
-- `module`：UTF-8 `.mjs`，单个最多 512 KiB，合计最多 2 MiB。脚本不经过 `/theme-assets/`，只有分源后已授权的版本能从公开模块入口加载。不要依赖远程脚本、内联事件、Worker 或跨源 API。将依赖打包为本地模块或声明所需文件。
-- `publicOptions`：仅将列出的已校验顶层设置投影到 `config.options`；默认空对象。主题设置本身仍可用于 Go 模板。没有脚本权限时不输出浏览器配置。
+- `module`：本地 ES 模块入口（`.mjs`）。与 CSS 复用 `/theme-assets/<主题ID>/<路径>`，可以相对导入同目录的 `.mjs` 文件。只需声明要自动挂载的入口，无需列出每个依赖。主题与后台都使用本站脚本策略。
+- `publicOptions`：仅将列出的已校验顶层设置投影到 `config.options`；默认空对象。主题设置本身仍可用于 Go 模板。没有为当前视图声明模块时不加载浏览器客户端。
 
 ### 生命周期和局部导航
 
@@ -96,12 +104,10 @@ export function mount({ root, signal, config, query, navigate }) {
 }
 ```
 
-- `window.OBTheme` 提供 `config`、`query`、`navigate`。配置递归冻结，含 `theme`、`revision`、`view`、`preview`、`options`、`media` 和 `modules`，每次换页更新。`query(path, params, {signal})` 只读[公开 API](publishing.md#公开查询与搜索)和公开菜单，参数单独编码，不带凭据，不跟随重定向。
+- `window.OBTheme` 提供 `config`、`query`、`navigate`。配置递归冻结，含 `theme`、`revision`（清单中的主题版本）、`view`、`preview`、`options`、`media` 和 `modules`，每次换页更新。`query(path, params, {signal})` 只读[公开 API](publishing.md#公开查询与搜索)和公开菜单，参数单独编码，不带凭据，不跟随重定向。
 - 监听 `document` 的 `page:ready`（首次挂载）、`page:leave`（旧页离开）、`page:loaded`（新页挂载），`event.detail` 包含 `root` 和 `config`。每页传入独立 `AbortSignal`，离开时取消请求、解除监听并执行模块返回的清理函数。
 - `navigate(url)` 与普通站内链接使用相同的局部换页流程，替换容器并更新标题、样式和历史记录。外链、下载、新窗口、修饰键点击、页内锚点以及标记 `data-ob-native` 的链接保留原生行为。缺失容器、主题版本或公开设置变化、请求失败时使用正常页面导航。交互预览不接管链接。
 - [Paper Notes 示例模块](../examples/themes/paper-notes/assets/interaction.mjs)从下一页复用服务端文章卡片，搜索失败时保留归档入口。字号和配色只存于访客浏览器。在「主题设置 → 页脚 → 音频直链」填写可播放的 HTTPS 或站内音频地址，播放器由访客主动启动。整页刷新会重建播放器，局部换页不会。
-
-管理 API：`GET /admin/api/themes` 提供 `publicOrigin` 和各主题的 `modules`、`scriptRevision`、`scriptsEnabled`。`PUT /admin/api/themes/{id}/scripts` 提交 `{ "enabled": true, "revision": "当前 scriptRevision" }`，撤销时改为 `false`。未分源授权返回 403，旧修订返回 409。`GET /theme-preview/{id}?path=/` 只在公开主机上提供已授权版本的交互预览。
 
 ## 视图和模板回退
 
@@ -282,7 +288,7 @@ export function mount({ root, signal, config, query, navigate }) {
 - `GET /admin/api/pages` 包含通用 `pageFields`、`fieldTheme` 主题 ID，以及 `templates` 中各模板的 `layout`、`fields` 和初稿。独立页详情含 `fields` 和 `fieldTheme`。创建、编辑或预览时按当前声明同时提交这两项，更新仍需要 `revision`。不传两项则保留已保存值。类型错误返回 400，主题 ID 过期返回 409。
 - `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values` 和 `revision`。无设置项返回 404。
 - `PUT /admin/api/themes/{id}/settings` 用 `application/json` 提交 `{ "revision": "读取时返回的修订号", "values": { "showCards": false, "cards": [] } }`，成功后返回新的完整设置和修订号。`values` 是整份替换，省略的字段使用声明默认值，显式空字符串、空数组和 `false` 按字段类型保留。请求体最多 512 KiB，补全后的值最多 256 KiB。
-- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/author`、`/posts/<ID>`、`/pages/<短地址>` 或 `/404`。首页、作者页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。
+- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/author`、`/posts/<ID>`、`/pages/<短地址>` 或 `/404`。首页、作者页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览在独立页面或编辑器内的预览框中显示。
 - 保存和草稿预览均会校验声明、值及试渲染结果。修订号过期返回 409，需重新读取后再编辑。
 
 ## 独立页面模板
@@ -299,4 +305,4 @@ export function mount({ root, signal, config, query, navigate }) {
 
 [Paper Notes 清单](../examples/themes/paper-notes/theme.json)和[时光轴模板](../examples/themes/paper-notes/page-templates/timeline.html)展示了完整布局、初稿、字数开关和局部 CSS 的组合。用 `{{month .PublishedAt}}` 按北京时间得到 `YYYY-MM`，在遍历 `.Posts` 时检测月份变化。模板可以使用其他文章查询函数，不需要注册新的路由。
 
-独立页编辑器将完整布局放在空权限的沙箱中预览，不将其 HTML 插入后台文档。模板失效时正文仍可编辑；恢复模板后可继续使用原来的字段值。
+`POST /admin/api/pages/preview` 在使用主题模板时返回 `previewHTML`。独立页编辑器把它放在独立的预览框内，避免页面样式影响编辑器。模板失效时正文仍可编辑；恢复模板后可继续使用原来的字段值。

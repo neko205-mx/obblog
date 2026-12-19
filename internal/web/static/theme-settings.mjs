@@ -240,7 +240,6 @@ export function initThemeSettings({ $, el, request, onChange }) {
       const html = await request(url, { method: "POST", body: { revision: s.data.revision, values: s.draft }, html: true });
       if (s !== session || s.preview !== ticket) return;
       const frame = el("iframe");
-      frame.setAttribute("sandbox", "");
       frame.referrerPolicy = "no-referrer";
       frame.title = "主题草稿预览";
       frame.srcdoc = html;

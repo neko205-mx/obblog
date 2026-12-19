@@ -11,162 +11,75 @@ import (
 	"testing"
 )
 
-func TestResourceConsentAndIsolation(t *testing.T) {
-	data := t.TempDir()
-	rt := configuredRuntime(t, t.TempDir(), data)
+func TestInstalledThemeRunsOnSameHost(t *testing.T) {
+	a, _, data := publishFixture(t)
 	root := filepath.Join(data, "themes", "paper-notes")
 	if err := os.CopyFS(root, os.DirFS("../../examples/themes/paper-notes")); err != nil {
 		t.Fatal(err)
 	}
-	const id = "paper-notes"
-	const status = "/admin/api/themes"
-	const consent = status + "/" + id + "/scripts"
-	if err := rt.app.publications.SetPublicTheme(id); err != nil {
-		t.Fatal(err)
-	}
-	if w := publicGet(rt.app, "/"); w.Code != 200 || strings.Contains(w.Body.String(), "ob-theme-client") || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if w := editRequest(testHandler(t, rt.app), "PUT", consent, map[string]any{"revision": "x", "enabled": true}); w.Code != 403 {
-		t.Fatal(w.Code)
-	}
-	if err := rt.ConfigureOrigins(readerHost, managerHost, ""); err != nil {
-		t.Fatal(err)
-	}
-	c := managerLogin(t, rt)
-	admin := func(method, path string, body any) *httptest.ResponseRecorder {
-		return originCall(rt, managerHost, method, path, managerHost, c, body)
-	}
-	get := func(path string) *httptest.ResponseRecorder {
-		return originCall(rt, readerHost, "GET", path, "", nil, nil)
-	}
-	info := func(w *httptest.ResponseRecorder) publicThemeInfo {
+	h := testHandler(t, a)
+	const theme = "paper-notes"
+	const module = "/theme-assets/paper-notes/interaction.mjs"
+	const preview = "/admin/theme-preview/paper-notes"
+	check := func(w *httptest.ResponseRecorder, preview bool, font float64) {
 		t.Helper()
-		out := decodePageResponse[struct {
-			Themes       []publicThemeInfo
-			PublicOrigin string
-		}](t, w, 200)
-		if out.PublicOrigin != readerHost {
-			t.Fatal(out)
+		if w.Code != 200 || w.Header().Get("Content-Security-Policy") != siteCSP {
+			t.Fatal(w.Code, w.Header())
 		}
-		for _, theme := range out.Themes {
-			if theme.ID == id && theme.Error == "" && len(theme.Modules) == 1 && theme.ScriptRevision != "" {
-				return theme
-			}
-		}
-		t.Fatal(out)
-		return publicThemeInfo{}
-	}
-	state := info(admin("GET", status, nil))
-	if state.ScriptsEnabled {
-		t.Fatal(state)
-	}
-	grant := func(rev string, enabled bool) *httptest.ResponseRecorder {
-		return admin("PUT", consent, map[string]any{"enabled": enabled, "revision": rev})
-	}
-	if w := originCall(rt, managerHost, "PUT", consent, managerHost, nil, nil); w.Code != 401 {
-		t.Fatal(w.Code)
-	}
-	if w := originCall(rt, managerHost, "PUT", consent, readerHost, c, nil); w.Code != 403 {
-		t.Fatal(w.Code)
-	}
-	if w := admin("PUT", consent, map[string]any{"revision": state.ScriptRevision}); w.Code != 400 {
-		t.Fatal(w.Code)
-	}
-	if get("/theme-preview/"+id).Code != 404 || strings.Contains(get("/").Body.String(), "ob-theme-client") {
-		t.Fatal("implicit execution")
-	}
-	saved := info(grant(state.ScriptRevision, true))
-	if !saved.ScriptsEnabled || saved.ScriptRevision == state.ScriptRevision {
-		t.Fatal(saved)
-	}
-	if w := grant(state.ScriptRevision, false); w.Code != 409 {
-		t.Fatal(w.Code)
-	}
-	type clientConfig struct {
-		Theme, Revision, View string
-		Preview               bool
-		Modules               []string
-		Options               map[string]any
-	}
-	check := func(path string, preview bool) clientConfig {
-		t.Helper()
-		w := get(path)
-		text := w.Body.String()
-		policy := w.Header().Get("Content-Security-Policy")
-		if w.Code != 200 || !strings.Contains(policy, "script-src 'nonce-") || !strings.Contains(policy, "worker-src 'none'") || !strings.Contains(policy, "connect-src 'self'") || strings.Contains(text, "/admin/") {
-			t.Fatal(w.Code, policy, text)
-		}
-		_, attr, ok := strings.Cut(text, `data-config="`)
+		_, attr, ok := strings.Cut(w.Body.String(), `data-config="`)
 		if !ok {
-			t.Fatal(text)
+			t.Fatal("missing theme client")
 		}
 		attr, _, _ = strings.Cut(attr, `"`)
-		var cfg clientConfig
+		var cfg struct {
+			Theme   string
+			Preview bool
+			Modules []string
+			Options map[string]any
+		}
 		if err := json.Unmarshal([]byte(html.UnescapeString(attr)), &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Preview != preview || cfg.Theme != id || len(cfg.Modules) != 1 || len(cfg.Options) != 2 || cfg.Options["fontSize"] == nil || cfg.Options["audioURL"] == nil || cfg.Revision == saved.ScriptRevision {
+		if cfg.Theme != theme || cfg.Preview != preview || len(cfg.Modules) != 1 || cfg.Modules[0] != module || len(cfg.Options) != 2 || cfg.Options["fontSize"] != font {
 			t.Fatal(cfg)
 		}
-		return cfg
 	}
-	cfg := check("/", false)
-	check("/theme-preview/"+id+"?path=/archives", true)
-	if get("/theme-preview/"+id+"?path=/admin/api/settings").Code != 404 || originCall(rt, readerHost, "POST", "/theme-preview/"+id, readerHost, c, map[string]string{"values": "draft"}).Code != 404 {
-		t.Fatal("private target or draft preview")
+	// One normal authenticated preview, no public preview service or consent step.
+	if w := publicGet(a, preview); w.Code != 303 {
+		t.Fatal(w.Code)
 	}
-	if w := admin("GET", "/admin/theme-preview/"+id, nil); w.Code != 200 || strings.Contains(w.Body.String(), "ob-theme-client") || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
-		t.Fatal(w.Code, w.Body.String())
+	check(editRequest(h, "GET", preview, nil), true, 16)
+	state := readThemeSettings(t, h, theme)
+	check(editRequest(h, "POST", preview, map[string]any{"revision": state.Revision, "values": map[string]any{"fontSize": 20}}), true, 20)
+	if strings.Contains(publicGet(a, "/").Body.String(), "ob-theme-client") {
+		t.Fatal("preview activated theme")
 	}
-	for _, path := range []string{cfg.Modules[0], "/theme-client.mjs"} {
-		if w := get(path); w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+	if w := editRequest(h, "POST", "/admin/api/themes", map[string]string{"id": theme}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	check(publicGet(a, "/"), false, 16)
+	for _, path := range []string{module, "/theme-client.mjs"} {
+		w := publicGet(a, path)
+		if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
 			t.Fatal(path, w.Code, w.Header())
 		}
-		if admin("GET", path, nil).Code != 404 {
-			t.Fatal("module served on admin")
-		}
 	}
-	if get("/theme-assets/"+id+"/interaction.mjs").Code != 404 || get(cfg.Modules[0]+".old").Code != 404 {
-		t.Fatal("module exposed as static file")
-	}
-	other := configuredRuntime(t, t.TempDir(), t.TempDir())
-	if err := os.CopyFS(filepath.Join(other.dir, "themes", id), os.DirFS(root)); err != nil {
+	const replacement = `export function mount() {}`
+	if err := os.WriteFile(filepath.Join(root, "assets", "interaction.mjs"), []byte(replacement), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if theme, err := other.app.loadPublicTheme(id); err != nil || theme.info.ScriptsEnabled {
-		t.Fatal("cross-site consent", err)
+	check(publicGet(a, "/"), false, 16)
+	if w := publicGet(a, module); w.Body.String() != replacement {
+		t.Fatal("module update not visible")
 	}
-	reopened := reopenRuntime(t, data)
-	if w := runtimeRequest(reopened, "GET", "/", nil, nil); strings.Contains(w.Body.String(), "ob-theme-client") {
-		t.Fatal("same-origin restart enabled scripts")
+	if w := publicGet(a, "/admin/api/vault"); w.Code != 401 {
+		t.Fatal("theme activation changed visitor permissions", w.Code)
 	}
-	if err := reopened.ConfigureOrigins(readerHost, managerHost, ""); err != nil {
-		t.Fatal(err)
+	if w := editRequest(h, "POST", "/admin/api/themes", map[string]string{"id": "default"}); w.Code != 200 {
+		t.Fatal(w.Code)
 	}
-	if w := originCall(reopened, readerHost, "GET", cfg.Modules[0], "", nil, nil); w.Code != 200 {
-		t.Fatal("lost approval on reload", w.Code)
-	}
-	if err := os.WriteFile(filepath.Join(root, "assets", "interaction.mjs"), []byte(`export function mount(){}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if get(cfg.Modules[0]).Code != 404 || get("/theme-preview/"+id).Code != 404 || strings.Contains(get("/").Body.String(), "ob-theme-client") {
-		t.Fatal("changed module kept previous grant")
-	}
-	if grant(saved.ScriptRevision, true).Code != 409 {
-		t.Fatal("stale consent")
-	}
-	changed := info(admin("GET", status, nil))
-	if changed.ScriptsEnabled {
-		t.Fatal(changed)
-	}
-	active := info(grant(changed.ScriptRevision, true))
-	next := check("/", false)
-	if next.Revision == cfg.Revision {
-		t.Fatal(next)
-	}
-	if info(grant(active.ScriptRevision, false)).ScriptsEnabled || get(next.Modules[0]).Code != 404 {
-		t.Fatal("revocation failed")
+	if strings.Contains(publicGet(a, "/").Body.String(), "ob-theme-client") {
+		t.Fatal("inactive theme still running")
 	}
 }
 
@@ -209,6 +122,9 @@ func TestThemeResourceManifest(t *testing.T) {
 	post := publishForTest(t, a, "first.md", nil)
 	if !strings.Contains(publicGet(a, "/").Body.String(), "read.css") || strings.Contains(publicGet(a, post.URL).Body.String(), "read.css") {
 		t.Fatal("incorrect style scope")
+	}
+	if strings.Contains(publicGet(a, "/").Body.String(), "ob-theme-client") || !strings.Contains(publicGet(a, post.URL).Body.String(), "/theme-assets/resource/read.mjs") {
+		t.Fatal("incorrect module scope")
 	}
 	if !strings.Contains(publicGet(a, post.URL).Body.String(), "/theme-media/resource/music.ogg") {
 		t.Fatal("missing template media URL")

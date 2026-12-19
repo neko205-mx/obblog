@@ -232,14 +232,9 @@ func templateStyleLinks(item pageTemplate) template.HTML {
 	return template.HTML(links.String())
 }
 
-// Theme fragments are trusted only on public responses with their restrictive
-// CSP. In the admin the same fragment is rendered in an opaque sandboxed frame.
+// Give a fragment its own document so its layout does not affect the editor.
 func themeFragmentPreview(item pageTemplate, content template.HTML) string {
-	return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-		// srcdoc has an opaque origin under sandbox, so a new 'self' in the
-		// meta policy would block even our styles. The embedding page's CSP
-		// is inherited and still limits these requests to its allowed origins.
-		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src http: https: 'unsafe-inline'; img-src http: https:; font-src http: https:; form-action 'none'; base-uri 'none'">` +
+	return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<link rel="stylesheet" href="/admin/palette.css"><style>body{margin:0;padding:10px;background:var(--bg);color:var(--text);font:15px/1.65 var(--sans);overflow-wrap:anywhere}a{color:var(--accent)}</style>` +
-		string(templateStyleLinks(item)) + `<main>` + string(content) + `</main></html>`
+		string(templateStyleLinks(item)) + `</head><body><main>` + string(content) + `</main></body></html>`
 }

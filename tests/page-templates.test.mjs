@@ -113,11 +113,11 @@ test("unavailable template stays on existing page and its warning is plain text"
   await $("close-editor").onclick();
 });
 
-test("custom template HTML can only be assigned to a sandboxed iframe", async t => {
+test("custom template styles stay in the preview document", async t => {
   let custom = false;
-  const fragment = "<html><script>parent.document.body.remove()</script></html>";
+  const fragment = "<html><style>body{margin:0}</style><main>Preview</main></html>";
   const { $, pages } = setup(t, { catalog: () => ({ templates: custom ? [friends, exercise] : [friends], pages: [], limit: 10 }),
-    preview: () => ({ html: "<p>must not be rendered</p>", sandboxHTML: fragment }) });
+    preview: () => ({ html: "<p>must not be rendered</p>", previewHTML: fragment }) });
   await settle();
   assert.equal($("page-template-select").children.length, 1);
   pages.showTab(false);
@@ -134,7 +134,7 @@ test("custom template HTML can only be assigned to a sandboxed iframe", async t 
   assert.equal(preview.children[0].textContent, exercise.title);
   const frame = preview.children[1];
   assert.equal(frame.tag, "iframe");
-  assert.deepEqual(frame.attributes, { sandbox: "" });
+  assert.equal(frame.attributes.sandbox, undefined);
   assert.equal(frame.srcdoc, fragment);
   assert.equal($("page-preview-warning").hidden, true);
   await $("close-editor").onclick();
@@ -171,11 +171,11 @@ test("typed page fields preserve explicit false and empty text across preview an
 });
 
 
-test("full layouts add only the selected template's fields, render one sandbox and leave ordinary pages unchanged", async t => {
+test("full layouts add only the selected template's fields, render one preview document and leave ordinary pages unchanged", async t => {
   const layout = { ...exercise, layout: "full", fields: [{ id: "showWords", type: "boolean", default: true, label: "Words" }] };
   const { $, calls } = setup(t, { catalog: () => ({ templates: [layout], pages: [], limit: 12, fieldTheme: "sample",
     pageFields: [{ id: "subtitle", type: "text", default: "Intro", label: "Subtitle" }] }),
-    preview: () => ({ sandboxHTML: "<!doctype html><h1>Title</h1>", fullPage: true }) });
+    preview: () => ({ previewHTML: "<!doctype html><h1>Title</h1>", fullPage: true }) });
   await settle();
   $("page-template-open").onclick();
   $("page-template-apply").onclick();
@@ -183,7 +183,7 @@ test("full layouts add only the selected template's fields, render one sandbox a
   assert.equal($("editor-preview").children.length, 1);
   const frame = $("editor-preview").children[0];
   assert.equal(frame.tag, "iframe");
-  assert.deepEqual(frame.attributes, { sandbox: "" });
+  assert.equal(frame.attributes.sandbox, undefined);
   assert.deepEqual(calls[0][2].fields, { subtitle: "Intro", showWords: true });
   const toggle = $("page-fields").querySelectorAll()[1];
   toggle.checked = false;

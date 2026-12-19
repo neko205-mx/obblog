@@ -142,12 +142,6 @@ func cookieBinding(r *http.Request, name string) [32]byte {
 }
 
 func (rt *Runtime) recoveryCookieName() string {
-	if rt.origins.secureAdmin() {
-		if rt.testMode {
-			return "__Host-" + recoveryCookie + "_test"
-		}
-		return "__Host-" + recoveryCookie
-	}
 	if rt.testMode {
 		return recoveryCookie + "_test"
 	}
@@ -155,7 +149,7 @@ func (rt *Runtime) recoveryCookieName() string {
 }
 
 func (rt *Runtime) setRecoveryCookie(w http.ResponseWriter, origin, value string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: rt.recoveryCookieName(), Value: value, Path: rt.origins.cookiePath(recoveryPath),
+	http.SetCookie(w, &http.Cookie{Name: rt.recoveryCookieName(), Value: value, Path: recoveryPath,
 		MaxAge: age, Secure: strings.HasPrefix(origin, "https://"), HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
 

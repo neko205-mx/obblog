@@ -310,7 +310,7 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	}
 	preview := struct {
 		*markdown.Result
-		SandboxHTML string `json:"sandboxHTML,omitempty"`
+		PreviewHTML string `json:"previewHTML,omitempty"`
 		FullPage    bool   `json:"fullPage,omitempty"`
 		Warning     string `json:"templateWarning,omitempty"`
 	}{Result: rendered}
@@ -331,14 +331,14 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 			var full []byte
 			full, err = bound.execute("page", data)
 			if err == nil {
-				preview.SandboxHTML = string(theme.enhance(w, full, "page", true))
+				preview.PreviewHTML = string(theme.enhance(full, "page", true))
 				preview.FullPage = true
 			}
 		} else if err == nil {
 			var fragment template.HTML
 			fragment, err = bound.executePageFragment(item, data)
 			if err == nil {
-				preview.SandboxHTML = string(theme.enhance(w, []byte(themeFragmentPreview(item, fragment)), "page", true))
+				preview.PreviewHTML = string(theme.enhance([]byte(themeFragmentPreview(item, fragment)), "page", true))
 			}
 		}
 		if err != nil {
@@ -497,6 +497,7 @@ func (a *App) publicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /archive.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "archive.css") })
 	mux.HandleFunc("GET /page-templates.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "page-templates.css") })
 	mux.HandleFunc("GET /theme-assets/{id}/{file...}", a.serveThemeAsset)
+	mux.HandleFunc("GET /theme-client.mjs", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "theme-client.mjs") })
 	mux.HandleFunc("GET /theme-media/{id}/{file...}", a.serveThemeMedia)
 	// Liveness probe for the container runtime. It touches the store so a
 	// wedged process, not just a closed listener, gets reported.

@@ -70,6 +70,7 @@
 .archive-empty { padding: 20px 0; border-top: 1px solid var(--rule); }
 .archive-year { border-top: 1px solid var(--rule); }
 .archive-year:last-of-type { border-bottom: 1px solid var(--rule); }
+.archive-main .blog-pagination { border-top: 0; }
 .archive-year summary { padding: 9px 4px; cursor: pointer; }
 .archive-year summary::marker { color: var(--accent-ui); }
 .archive-year summary:hover { color: var(--accent-ui); }

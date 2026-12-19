@@ -12,6 +12,18 @@
     {{template "paper-content" .}}
     {{with .Post.Tags}}<div class="paper-meta paper-tags">{{range .}}<a href="{{.URL}}">#{{.Name}}</a>{{end}}</div>{{end}}
   </div>
+  {{if or .PreviousPost .NextPost}}
+  <nav class="paper-adjacent" aria-label="相邻文章">
+    {{with .PreviousPost}}<a rel="prev" href="{{.URL}}"><span>← 上一篇</span>{{.Title}}</a>{{end}}
+    {{with .NextPost}}<a rel="next" href="{{.URL}}"><span>下一篇 →</span>{{.Title}}</a>{{end}}
+  </nav>
+  {{end}}
+  {{with relatedPosts .Post.ID 3}}
+  <section class="paper-card paper-related" aria-labelledby="related-title">
+    <h2 id="related-title">相关文章</h2>
+    <ul>{{range .}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul>
+  </section>
+  {{end}}
 </main>
 {{template "paper-footer" .}}
 </body>

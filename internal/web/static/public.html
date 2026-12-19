@@ -2,11 +2,22 @@
 <header class="site-header"><a class="site-mark" href="/" aria-label="{{.Site.Title}}首页">{{.Site.Title}}<span class="mark-dot"></span></a><nav aria-label="站点导航">{{range .Site.Navigation}}<a href="{{.URL}}">{{.Title}}</a>{{end}}<a href="/">文章</a><a href="/archives"{{if .Archive}} aria-current="page"{{end}}>归档</a><a href="/admin/">后台</a></nav></header>
 {{end}}
 {{define "footer"}}<footer class="site-footer"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a><a href="#top">回到顶部 ↑</a></footer>{{end}}
+{{define "pagination"}}
+{{with .}}{{if or .PrevURL .NextURL}}
+<nav class="blog-pagination" aria-label="文章分页">
+  {{with .PrevURL}}<a rel="prev" href="{{.}}">← 上一页</a>{{end}}
+  <span>第 {{.Page}} / {{.TotalPages}} 页</span>
+  {{with .NextURL}}<a rel="next" href="{{.}}">下一页 →</a>{{end}}
+</nav>
+{{end}}{{end}}
+{{end}}
 {{define "index"}}<!doctype html>
 <html lang="zh-CN"{{.ThemeAttr}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Site.Title}}</title>{{if .Site.Description}}<meta name="description" content="{{.Site.Description}}">{{end}}<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/blog.css"></head>
-<body id="top">{{template "header" .}}<main class="index-main"><section class="index-heading"><h1>{{.Site.Title}}<span class="title-period">.</span></h1><span class="article-count">{{len .Posts}} 篇文章</span></section>{{if .Site.Description}}<p class="blog-description">{{.Site.Description}}</p>{{end}}
+<body id="top">{{template "header" .}}<main class="index-main"><section class="index-heading"><h1>{{.Site.Title}}<span class="title-period">.</span></h1><span class="article-count">{{.Pagination.Total}} 篇文章</span></section>{{if .Site.Description}}<p class="blog-description">{{.Site.Description}}</p>{{end}}
 {{with .Options.notice}}<aside class="blog-description">{{.}}</aside>{{end}}
-<div class="article-list">{{range .Posts}}<article class="article-row"><time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time><div><h2><a href="{{.URL}}">{{.Title}}</a></h2>{{if $.Options.showExcerpts}}<p>{{.Excerpt}}</p>{{end}}</div><a class="article-arrow" href="{{.URL}}" aria-label="阅读：{{.Title}}">↗</a></article>{{else}}<p class="empty-message">暂无文章</p>{{end}}</div></main>{{template "footer" .}}</body></html>{{end}}
+<div class="article-list">{{range .Posts}}<article class="article-row"><time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time><div><h2><a href="{{.URL}}">{{.Title}}</a></h2>{{if $.Options.showExcerpts}}<p>{{.Excerpt}}</p>{{end}}</div><a class="article-arrow" href="{{.URL}}" aria-label="阅读：{{.Title}}">↗</a></article>{{else}}<p class="empty-message">暂无文章</p>{{end}}</div>
+{{template "pagination" .Pagination}}
+</main>{{template "footer" .}}</body></html>{{end}}
 {{define "post"}}<!doctype html>
 <html lang="zh-CN"{{.ThemeAttr}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Post.Title}} · {{.Site.Title}}</title><meta name="description" content="{{.Post.Excerpt}}"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/blog.css">{{if or .Post.Categories .Post.Tags}}<link rel="stylesheet" href="/archive.css">{{end}}</head>
 <body id="top">{{template "header" .}}<main class="post-main"><a class="back-link" href="/">← 所有文章</a><header class="post-heading" id="{{.Post.TitleID}}"><h1>{{.Post.Title}}</h1>{{if .Site.Author}}<p class="post-author">{{.Site.Author}}</p>{{end}}<div class="post-dates"><span>发布于 <time datetime="{{isoDate .Post.PublishedAt}}">{{date .Post.PublishedAt}}</time></span>{{if .Post.ShowUpdated}}<span>更新于 <time datetime="{{isoDate .Post.UpdatedAt}}">{{date .Post.UpdatedAt}}</time></span>{{end}}</div>
@@ -14,7 +25,14 @@
 {{with .Post.Categories}}<div class="post-taxonomy"><span>分类：</span><ul role="list" aria-label="文章分类">{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul></div>{{end}}
 {{with .Post.Tags}}<div class="post-taxonomy"><span>标签：</span><ul role="list" aria-label="文章标签">{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul></div>{{end}}
 </div>{{end}}
-</header><div class="post-layout"><article class="article-body">{{.Content}}</article>{{if and .Options.showOutline .Headings}}<aside class="post-outline"><details open><summary>目录</summary><nav>{{range .Headings}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{end}}</nav></details></aside>{{end}}</div></main>{{template "footer" .}}</body></html>{{end}}
+</header><div class="post-layout"><article class="article-body">{{.Content}}</article>{{if and .Options.showOutline .Headings}}<aside class="post-outline"><details open><summary>目录</summary><nav>{{range .Headings}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{end}}</nav></details></aside>{{end}}</div>
+{{if or .PreviousPost .NextPost}}
+<nav class="post-adjacent" aria-label="相邻文章">
+  {{with .PreviousPost}}<a rel="prev" href="{{.URL}}"><span>← 上一篇</span>{{.Title}}</a>{{end}}
+  {{with .NextPost}}<a rel="next" href="{{.URL}}"><span>下一篇 →</span>{{.Title}}</a>{{end}}
+</nav>
+{{end}}
+</main>{{template "footer" .}}</body></html>{{end}}
 {{define "archive-filters"}}
 <ul class="archive-filters" role="list">
   {{range .}}<li><a class="archive-chip" href="{{.URL}}"{{if .Selected}} aria-current="true"{{end}}><span>{{.Name}}</span><span class="archive-chip-count">{{.Count}} 篇</span></a></li>{{end}}
@@ -47,8 +65,7 @@
       <label for="archive-query">搜索文章</label>
       <div class="archive-search-controls">
         <input id="archive-query" name="q" type="search" value="{{.Query}}" placeholder="输入关键词">
-        {{if .Tag}}<input type="hidden" name="tag" value="{{.Tag}}">{{end}}
-        {{if .Category}}<input type="hidden" name="category" value="{{.Category}}">{{end}}
+        {{range .SearchFields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
         <button type="submit">搜索</button>
       </div>
     </form>
@@ -63,17 +80,17 @@
     <section class="archive-results" aria-labelledby="archive-results-title">
       <div class="archive-results-heading">
         <h2 id="archive-results-title">文章</h2>
-        {{if or .Query .Tag .Category}}<a href="/archives">清除搜索与筛选</a>{{end}}
+        {{if .Filtered}}<a href="/archives">清除搜索与筛选</a>{{end}}
       </div>
-      {{if or .Query .Tag .Category}}<p class="archive-active-filters">
+      {{if .Filtered}}<p class="archive-active-filters">
         {{if .Query}}<span>关键词：{{.Query}}</span>{{end}}
         {{if .Tag}}<span>标签：{{.Tag}}</span>{{end}}
         {{if .Category}}<span>分类：{{.Category}}</span>{{end}}
-        <span>找到 {{.Matches}} 篇文章</span>
+        <span>找到 {{$.Pagination.Total}} 篇文章</span>
       </p>{{end}}
       {{range .Years}}
       <details class="archive-year"{{if .Open}} open{{end}}>
-        <summary><span class="archive-year-label">{{.Year}} 年</span><span class="archive-year-count">{{len .Posts}} 篇</span></summary>
+        <summary><span class="archive-year-label">{{.Year}} 年</span><span class="archive-year-count">{{if gt $.Pagination.TotalPages 1}}本页 {{end}}{{len .Posts}} 篇</span></summary>
         <ul class="archive-posts" role="list">
           {{range .Posts}}<li class="archive-post">
             <time datetime="{{isoDate .PublishedAt}}" title="{{date .PublishedAt}}">{{.DateShort}}</time>
@@ -83,10 +100,11 @@
         </ul>
       </details>
       {{else}}
-      <p class="archive-empty">{{if or .Query .Tag .Category}}没有符合条件的文章。{{else}}暂无已发布文章。{{end}}</p>
+      <p class="archive-empty">{{if .Filtered}}没有符合条件的文章。{{else}}暂无已发布文章。{{end}}</p>
       {{end}}
     </section>
     {{end}}
+    {{template "pagination" .Pagination}}
   </main>
   {{template "footer" .}}
 </body>

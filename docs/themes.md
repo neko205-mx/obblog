@@ -41,12 +41,53 @@ cp -R examples/themes/plain-journal data/themes/
 
 | 入口 | 主要数据 |
 | --- | --- |
-| `index.html` | `.Posts`：每项含 `Title`、`URL`、`Excerpt`、`PublishedAt`、`UpdatedAt`、`ShowUpdated` |
-| `post.html` | `.Post`、`.Content`、`.Headings`；标签和分类条目含 `Name`、`URL` |
+| `index.html` | 当前页的 `.Posts` 和 `.Pagination` |
+| `post.html` | `.Post`、`.Content`、`.Headings`、`.PreviousPost`、`.NextPost` |
 | `page.html` | `.Page`、`.Content`、`.Headings` |
-| `archive.html`（可选） | `.Archive.Stats`、`.Tags`、`.Categories`、`.Years`、`.Matches`；未提供时使用内置归档 |
+| `archive.html`（可选） | `.Posts`、`.Pagination`、`.Archive`（`Stats`、`Tags`、`Categories`、`Years`、`Matches`、`Filtered`）；未提供时使用内置归档 |
 
 公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。不要嵌入脚本或表单，外部主题禁用脚本和表单提交。
+
+## 文章查询与分页
+
+文章条目提供 `ID`、`Title`、`URL`、`Excerpt`、`DateShort`、`PublishedAt`、`UpdatedAt`、`ShowUpdated`、`Words`、`Tags`、`Categories`。分类和标签条目有 `Name`、`URL`。不要把 `ID` 当作笔记路径。相邻文章按全站发布时间排列，不受访问列表时的筛选影响，只提供元数据，不生成摘要。
+
+首页和归档用 `.Posts` 遍历当前页，用 `.Pagination.Total` 显示符合条件的总篇数。`.Archive.Years` 只对当页结果分组，`.Archive.Stats` 则是全站统计。用普通链接翻页，无需 JavaScript：
+
+```go-html-template
+{{with .Pagination}}
+  {{if or .PrevURL .NextURL}}
+    <nav aria-label="文章分页">
+      {{with .PrevURL}}<a rel="prev" href="{{.}}">上一页</a>{{end}}
+      <span>{{.Page}} / {{.TotalPages}}（每页 {{.Limit}} 篇）</span>
+      {{with .NextURL}}<a rel="next" href="{{.}}">下一页</a>{{end}}
+    </nav>
+  {{end}}
+{{end}}
+```
+
+在外部主题的入口、公共片段和独立页面片段中可以主动查询已上线文章。例如在栏目中显示最近更新的三篇技术文章：
+
+```go-html-template
+{{$list := queryPosts (dict "category" "技术" "orderBy" "updated" "limit" 3)}}
+{{range $list.Items}}
+  <a href="{{.URL}}">{{.Title}}</a>
+{{else}}
+  <p>暂无文章</p>
+{{end}}
+```
+
+`queryPosts` 使用与[公开列表](publishing.md#列表参数)相同的参数，`dict` 接受成对的键和值。结果除 `.Items` 外还有 `.Page`、`.Limit`、`.Total`、`.TotalPages`、`.PrevURL` 和 `.NextURL`，查询产生的翻页链接指向带筛选的首页。渲染归档本身的导航请使用根数据的 `.Pagination`。
+
+| 调用 | 返回值 |
+| --- | --- |
+| `recentPosts 5` | 最新发布的五篇文章，直接用 `range` 遍历 |
+| `randomPosts 3` | 不重复的随机文章；同一请求中相同查询保持结果一致 |
+| `relatedPosts .Post.ID 3` | 与当前文章有共同标签或分类的其他文章，按发布时间倒序，见 [Paper Notes 示例](../examples/themes/paper-notes/post.html) |
+
+数量可以是 1–100 的整数字面量或值为整数的数字设置（如 `recentPosts .Options.count`）。每次渲染最多调用 32 次，累计返回最多 500 条，未命中的查询累计扫描最多 200,000 篇。重复查询复用结果，但仍计调用次数和返回条数。片段和外层模板共用预算，超限会在预览中报错，公开页按主题失败规则回退。
+
+文章页可用 `{{with .PreviousPost}}<a href="{{.URL}}">{{.Title}}</a>{{end}}` 输出更早一篇，`.NextPost` 对应更晚一篇。没有相邻文章时 `with` 块不输出内容。
 
 ## 声明主题设置
 
@@ -106,7 +147,7 @@ cp -R examples/themes/plain-journal data/themes/
 
 - `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values` 和 `revision`。无设置项返回 404。
 - `PUT /admin/api/themes/{id}/settings` 用 `application/json` 提交 `{ "revision": "读取时返回的修订号", "values": { "showCards": false, "cards": [] } }`，成功后返回新的完整设置和修订号。`values` 是整份替换，省略的字段使用声明默认值，显式空字符串、空数组和 `false` 按字段类型保留。请求体最多 512 KiB，补全后的值最多 256 KiB。
-- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/posts/<ID>` 或 `/pages/<短地址>`。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。
+- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/posts/<ID>` 或 `/pages/<短地址>`。首页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。
 - 保存和草稿预览均会校验声明、值及试渲染结果。修订号过期返回 409，需重新读取后再编辑。
 
 ## 独立页面模板

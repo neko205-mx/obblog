@@ -281,6 +281,12 @@ func TestPublishedRecoveryAndVaultSwitch(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Published before recovery") {
 		t.Fatal("recovery mode lost public copies")
 	}
+	for _, path := range []string{"/api/posts", "/api/archives", "/api" + first.URL, "/api/search?q=before+recovery"} {
+		w := runtimeRequest(recovered, "GET", path, nil, nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), first.URL) {
+			t.Fatalf("%s lost the published copy after reopening without the vault: %d %s", path, w.Code, w.Body.String())
+		}
+	}
 	cookie := testSession(rt.app)
 	other := t.TempDir()
 	if err := os.WriteFile(filepath.Join(other, "note.md"), []byte("# Different private vault"), 0600); err != nil {

@@ -34,6 +34,7 @@ type App struct {
 	auth         authentication
 	git          *gitsync.Service
 	publications *publication.Store
+	searchIndex  publicSearchIndex
 	updates      *updater.Checker
 	installMu    sync.Mutex
 	installing   bool

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -72,9 +73,10 @@ type themeSite struct {
 	ArchiveURL                                       string
 }
 type themePost struct {
+	ID          string        `json:"id"`
 	Title       string        `json:"title"`
 	URL         string        `json:"url"`
-	Excerpt     string        `json:"-"`
+	Excerpt     string        `json:"excerpt,omitempty"`
 	TitleID     string        `json:"-"`
 	DateShort   string        `json:"dateShort"`
 	PublishedAt time.Time     `json:"publishedAt"`
@@ -85,20 +87,24 @@ type themePost struct {
 	Categories  []archiveTerm `json:"categories"`
 }
 type themePage struct {
-	Title, URL, Template string
-	UpdatedAt            time.Time
+	Title     string    `json:"title"`
+	URL       string    `json:"url"`
+	Template  string    `json:"-"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 type themeData struct {
-	Options     map[string]any
-	Site        themeSite
-	Posts       []themePost
-	Post        *themePost
-	Page        *themePage
-	Content     template.HTML
-	Headings    []markdown.Heading
-	FriendLinks []markdown.FriendLink
-	ThemeAttr   template.HTMLAttr
-	Archive     *archiveData
+	Pagination             pagination
+	PreviousPost, NextPost *themePost
+	Options                map[string]any
+	Site                   themeSite
+	Posts                  []themePost
+	Post                   *themePost
+	Page                   *themePage
+	Content                template.HTML
+	Headings               []markdown.Heading
+	FriendLinks            []markdown.FriendLink
+	ThemeAttr              template.HTMLAttr
+	Archive                *archiveData
 }
 
 func newThemeData(blog *publication.Blog) themeData {
@@ -241,7 +247,9 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 		}
 		theme.info.HasSettings = len(theme.schema.Groups) > 0
 	}
-	tmpl := template.New("public").Funcs(themeFunctions(id)).Option("missingkey=error")
+	// Parsing needs function signatures only. Actual queries are bound to a
+	// clone at execution time, never to this prototype.
+	tmpl := template.New("public").Funcs(themeFunctions(id)).Funcs(queryFunctions(nil)).Option("missingkey=error")
 	parse := func(name string) error {
 		raw, err := readThemeFile(root, name, 128<<10)
 		if err != nil {
@@ -298,6 +306,20 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 	return a.bindThemeSettings(theme, root)
 }
 
+// Never execute the external theme's parsed prototype. Both validation and
+// rendering get their own clone, with the same query shared by all fragments.
+func (t publicTheme) withQuery(q *PublicQuery) (publicTheme, error) {
+	if t.info.ID == defaultPublicTheme {
+		return t, nil
+	}
+	clone, err := t.tmpl.Clone()
+	if err != nil {
+		return t, err
+	}
+	t.tmpl = clone.Option("missingkey=error").Funcs(queryFunctions(q))
+	return t, nil
+}
+
 func (t publicTheme) execute(view string, data themeData) ([]byte, error) {
 	data.Options = t.options
 	var out bytes.Buffer
@@ -333,8 +355,19 @@ func (t publicTheme) validate() error {
 		Site:    themeSite{Title: "示例博客", Navigation: []themeLink{{"示例页面", "/pages/example"}}},
 		Content: template.HTML("<p>示例正文</p>"), Headings: []markdown.Heading{{ID: "example", Text: "示例章节", Level: 2}},
 	}
-	post := themePost{Title: "示例文章", URL: "/posts/example", PublishedAt: time.Now(), UpdatedAt: time.Now(), ShowUpdated: true}
-	page := themePage{Title: "示例页面", URL: "/pages/example", UpdatedAt: time.Now()}
+	stamp := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	article := &publication.Article{ID: strings.Repeat("1", 32), Path: "example.md", Title: "示例文章", Source: "示例正文", Enabled: true, PublishedAt: stamp, UpdatedAt: stamp, Revised: true}
+	post := postThemeSummary(article, nil)
+	data.Pagination = pagination{Page: 1, Limit: defaultPostLimit, Total: 1, TotalPages: 1}
+	trial := func(view string, fixture themeData) error {
+		bound, err := t.withQuery(newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0))
+		if err != nil {
+			return err
+		}
+		_, err = bound.execute(view, fixture)
+		return err
+	}
+	page := themePage{Title: "示例页面", URL: "/pages/example", UpdatedAt: stamp}
 	for _, view := range themeViews {
 		fixture := data
 		switch view {
@@ -345,7 +378,7 @@ func (t publicTheme) validate() error {
 		case "page":
 			fixture.Page = &page
 		}
-		if _, err := t.execute(view, fixture); err != nil {
+		if err := trial(view, fixture); err != nil {
 			return fmt.Errorf("%s.html: %w", view, err)
 		}
 	}
@@ -355,14 +388,15 @@ func (t publicTheme) validate() error {
 		page.Template = item.ID
 		fixture.Page = &page
 		fixture.FriendLinks = []markdown.FriendLink{{Title: "示例博客", URL: "https://example.com/", Description: "示例简介", Initial: "示"}}
-		if _, err := t.execute("page", fixture); err != nil {
+		if err := trial("page", fixture); err != nil {
 			return fmt.Errorf("页面模板 %s: %w", item.ID, err)
 		}
 	}
 	if t.tmpl.Lookup("archive.html") != nil {
 		fixture := data
+		fixture.Posts = []themePost{post}
 		fixture.Archive = &archiveData{Title: "归档", Years: []archiveYear{{Year: "2024", Open: true, Posts: []themePost{post}}}, Matches: 1, Stats: archiveStats{Posts: 1}}
-		if _, err := t.execute("archive", fixture); err != nil {
+		if err := trial("archive", fixture); err != nil {
 			return fmt.Errorf("archive.html: %w", err)
 		}
 	}
@@ -461,10 +495,11 @@ func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	previews := map[string]string{}
-	if posts := publication.Published(a.publicSnapshot()); len(posts) > 0 {
-		previews["post"] = publication.URL(posts[0].ID)
+	q := a.publicQuery()
+	if len(q.posts) > 0 {
+		previews["post"] = publication.URL(q.posts[0].ID)
 	}
-	if pages := a.publications.Blog().Pages; len(pages) > 0 {
+	if pages := q.blog.Pages; len(pages) > 0 {
 		previews["page"] = publication.PageURL(pages[0].Slug)
 	}
 	respond(w, map[string]any{"active": active, "effective": effective, "themes": list, "previews": previews})
@@ -504,14 +539,23 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)
 	target := r.URL.Query().Get("path")
-	if target == "/" || target == "" {
-		a.renderPublicIndex(w, &t)
+	if target == "" {
+		target = "/"
+	}
+	u, err := url.ParseRequestURI(target)
+	if err != nil || u.IsAbs() || u.Host != "" || u.RawPath != "" || strings.HasPrefix(target, "//") {
+		http.NotFound(w, r)
 		return
 	}
-	if target == archivePath {
-		a.renderArchive(w, archiveFilter{}, &t)
+	if u.Path == "/" || u.Path == archivePath {
+		a.renderPostList(w, u.Path, u.RawQuery, &t)
 		return
 	}
+	if u.RawQuery != "" {
+		http.NotFound(w, r)
+		return
+	}
+	target = u.Path
 	kind, value, ok := strings.Cut(strings.TrimPrefix(target, "/"), "/")
 	if !ok || !strings.HasPrefix(target, "/") || value == "" || strings.Contains(value, "/") {
 		http.NotFound(w, r)
@@ -529,28 +573,35 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) effectivePublicTheme() publicTheme {
-	if a.publications != nil {
-		id := a.publications.PublicTheme()
-		if candidate, err := a.loadPublicTheme(id); err == nil && (id == defaultPublicTheme || candidate.validate() == nil) {
-			return candidate
-		}
+	if a.publications == nil {
+		return builtinPublicTheme
+	}
+	return a.publicThemeFor(a.publications.PublicTheme())
+}
+
+func (a *App) publicThemeFor(id string) publicTheme {
+	if candidate, err := a.loadPublicTheme(id); err == nil && (id == defaultPublicTheme || candidate.validate() == nil) {
+		return candidate
 	}
 	return builtinPublicTheme
 }
 
-func (a *App) renderThemedPage(w http.ResponseWriter, view string, data themeData, preview *publicTheme) {
+func (a *App) themeForRequest(q *PublicQuery, preview *publicTheme) publicTheme {
 	if preview != nil {
-		writeThemedPage(w, view, data, *preview, true)
-		return
+		return *preview
 	}
-	writeThemedPage(w, view, data, a.effectivePublicTheme(), false)
+	return a.publicThemeFor(q.blog.PublicTheme)
 }
 
-func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool) {
+func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool, q *PublicQuery) {
 	if view == "archive" && t.info.ID != defaultPublicTheme && t.tmpl.Lookup("archive.html") == nil {
 		t = builtinPublicTheme
 	}
-	body, err := t.execute(view, data)
+	bound, err := t.withQuery(q)
+	var body []byte
+	if err == nil {
+		body, err = bound.execute(view, data)
+	}
 	if err != nil && !preview && t.info.ID != defaultPublicTheme {
 		// data still contains only safe Markdown, not untrusted theme markup.
 		t = builtinPublicTheme
@@ -572,7 +623,7 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 }
 
 func postThemeSummary(article *publication.Article, rendered *markdown.Result) themePost {
-	post := themePost{Title: article.Title, URL: publication.URL(article.ID), DateShort: article.PublishedAt.In(blogTimeZone).Format("01-02"),
+	post := themePost{ID: article.ID, Title: article.Title, URL: publication.URL(article.ID), DateShort: article.PublishedAt.In(blogTimeZone).Format("01-02"),
 		PublishedAt: article.PublishedAt, UpdatedAt: article.UpdatedAt, ShowUpdated: article.Revised,
 		Words: article.Words, Tags: articleTerms(article.Tags, false), Categories: articleTerms(article.Categories, true)}
 	if rendered != nil {

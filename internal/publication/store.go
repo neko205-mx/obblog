@@ -70,12 +70,13 @@ type Blog struct {
 }
 
 type Store struct {
-	mu       sync.RWMutex
-	dir      string
-	articles map[string]*Article
-	blog     *Blog
-	values   map[string]bool
-	gitHead  string
+	mu         sync.RWMutex
+	dir        string
+	articles   map[string]*Article
+	blog       *Blog
+	values     map[string]bool
+	gitHead    string
+	generation uint64 // In-memory public snapshot revision, scoped to this store.
 }
 
 func Open(data, source string) (*Store, error) {
@@ -146,6 +147,20 @@ func (s *Store) Snapshot() map[string]*Article {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return cloneMap(s.articles)
+}
+
+// PublicSnapshot keeps navigation, search and post visibility at the same
+// publication revision. Articles are immutable after publication.
+func (s *Store) PublicSnapshot() (map[string]*Article, *Blog, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	visible := make(map[string]*Article)
+	for name, article := range s.articles {
+		if article.Enabled {
+			visible[name] = article
+		}
+	}
+	return visible, cloneBlog(s.blog), s.generation
 }
 
 func cloneMap(source map[string]*Article) map[string]*Article {
@@ -448,6 +463,7 @@ func (s *Store) persist(next map[string]*Article, blog *Blog, head string) error
 	s.articles = next
 	s.blog = blog
 	s.gitHead = head
+	s.generation++
 	return nil
 }
 

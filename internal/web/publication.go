@@ -270,12 +270,13 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	q := a.publicQuery()
 	theme := builtinPublicTheme
 	if input.Template != "" && input.Template != friendsTemplateID {
-		theme = a.effectivePublicTheme()
+		theme = a.publicThemeFor(q.blog.PublicTheme)
 	}
 	item, found := theme.pageTemplate(input.Template)
-	articles := a.publicSnapshot()
+	articles := q.articles
 	rendered, err := renderStandalone(input.Source, articles, item.Format)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "页面渲染失败")
@@ -291,7 +292,12 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	} else if item.fragment != "" {
 		// Metadata is still allowed to be incomplete while editing a draft.
 		page := publication.BlogPage{Title: input.Title, Slug: input.Slug, Template: input.Template}
-		if fragment, err := theme.executePageFragment(item, pageThemeData(a.publicBlog(), page, rendered)); err == nil {
+		bound, err := theme.withQuery(q)
+		var fragment template.HTML
+		if err == nil {
+			fragment, err = bound.executePageFragment(item, pageThemeData(q.blog, page, rendered))
+		}
+		if err == nil {
 			preview.SandboxHTML = themeFragmentPreview(item, fragment)
 		} else {
 			preview.Warning = "页面模板预览失败，已显示安全的 Markdown 预览。"
@@ -438,7 +444,7 @@ func (a *App) publicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", a.publicIndex)
 	mux.HandleFunc("GET /posts/{id}", a.publicPost)
 	mux.HandleFunc("GET "+archivePath, a.publicArchive)
-	mux.HandleFunc("GET /api/posts", a.publicPosts)
+	a.publicAPIRoutes(mux)
 	mux.HandleFunc("GET /pages/{slug}", a.publicStandalone)
 	mux.HandleFunc("GET /media/{id}/{blob}", a.publicAsset)
 	mux.HandleFunc("GET /blog.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "blog.css") })
@@ -457,15 +463,8 @@ func (a *App) publicRoutes(mux *http.ServeMux) {
 	})
 }
 
-func (a *App) publicSnapshot() map[string]*publication.Article {
-	if a.publications == nil {
-		return map[string]*publication.Article{}
-	}
-	return a.publications.Snapshot()
-}
-
 func (a *App) publicIndex(w http.ResponseWriter, r *http.Request) {
-	a.renderPublicIndex(w, nil)
+	a.renderPostList(w, "/", r.URL.RawQuery, nil)
 }
 
 func (a *App) publicBlog() *publication.Blog {
@@ -475,50 +474,48 @@ func (a *App) publicBlog() *publication.Blog {
 	return a.publications.Blog()
 }
 
-func (a *App) renderPublicIndex(w http.ResponseWriter, preview *publicTheme) {
-	articles := a.publicSnapshot()
-	data := newThemeData(a.publicBlog())
-	for _, article := range publication.Published(articles) {
-		rendered, err := publication.Render(article, articles)
-		if err != nil {
-			fail(w, 500, "文章渲染失败")
-			return
-		}
-		data.Posts = append(data.Posts, postThemeSummary(article, rendered))
-	}
-	a.renderThemedPage(w, "index", data, preview)
-}
-
 func (a *App) publicPost(w http.ResponseWriter, r *http.Request) {
 	a.renderPublicPost(w, r.PathValue("id"), nil)
 }
 
 func (a *App) renderPublicPost(w http.ResponseWriter, id string, preview *publicTheme) {
-	articles := a.publicSnapshot()
-	for _, article := range articles {
-		if !article.Enabled || article.ID != id {
-			continue
-		}
-		rendered, err := publication.Render(article, articles)
-		if err != nil {
-			fail(w, 500, "文章渲染失败")
-			return
-		}
-		body, titleID := rendered.HTML, ""
-		if len(rendered.Headings) > 0 && rendered.Headings[0].Level == 1 && rendered.Headings[0].Text == article.Title && strings.HasPrefix(body, "<h1 ") {
-			if end := strings.Index(body, "</h1>\n"); end >= 0 {
-				body = body[end+len("</h1>\n"):]
-				titleID = rendered.Headings[0].ID
-			}
-		}
-		data := newThemeData(a.publicBlog())
-		post := postThemeSummary(article, rendered)
-		post.TitleID = titleID
-		data.Post, data.Content, data.Headings = &post, template.HTML(body), rendered.Headings
-		a.renderThemedPage(w, "post", data, preview)
+	q := a.publicQuery()
+	data, err := q.postData(id)
+	if errors.Is(err, fs.ErrNotExist) {
+		http.Error(w, "404 page not found", 404)
 		return
 	}
-	http.Error(w, "404 page not found", http.StatusNotFound)
+	if err != nil {
+		fail(w, 500, "文章渲染失败")
+		return
+	}
+	writeThemedPage(w, "post", data, a.themeForRequest(q, preview), preview != nil, q)
+}
+
+func (q *PublicQuery) postData(id string) (themeData, error) {
+	i, ok := q.byID[id]
+	if !ok {
+		return themeData{}, fs.ErrNotExist
+	}
+	article := q.posts[i]
+	rendered, err := publication.Render(article, q.articles)
+	if err != nil {
+		return themeData{}, err
+	}
+	body, titleID := rendered.HTML, ""
+	if len(rendered.Headings) > 0 && rendered.Headings[0].Level == 1 && rendered.Headings[0].Text == article.Title && strings.HasPrefix(body, "<h1 ") {
+		if end := strings.Index(body, "</h1>\n"); end >= 0 {
+			body = body[end+len("</h1>\n"):]
+			titleID = rendered.Headings[0].ID
+		}
+	}
+	data := newThemeData(q.blog)
+	post := postThemeSummary(article, rendered)
+	post.TitleID = titleID
+	data.Post, data.Content, data.Headings = &post, template.HTML(body), rendered.Headings
+	q.excerpts[id] = post.Excerpt
+	data.PreviousPost, data.NextPost = q.adjacent(id)
+	return data, nil
 }
 
 // publicStandalone renders a page that lives with the blog configuration rather
@@ -619,35 +616,33 @@ func (a *App) publicStandalone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) renderPublicStandalone(w http.ResponseWriter, slug string, preview *publicTheme) {
-	if a.publications == nil {
-		http.Error(w, "404 page not found", http.StatusNotFound)
+	q := a.publicQuery()
+	theme := a.themeForRequest(q, preview)
+	data, err := q.pageData(slug, theme)
+	if errors.Is(err, fs.ErrNotExist) {
+		http.Error(w, "404 page not found", 404)
 		return
 	}
-	blog := a.publications.Blog()
-	var page *publication.BlogPage
-	for _, candidate := range blog.Pages {
-		if candidate.Slug == slug {
-			page = candidate
-			break
-		}
-	}
-	if page == nil {
-		http.Error(w, "404 page not found", http.StatusNotFound)
-		return
-	}
-	var theme publicTheme
-	if preview != nil {
-		theme = *preview
-	} else {
-		theme = a.effectivePublicTheme()
-	}
-	item, _ := theme.pageTemplate(page.Template)
-	rendered, err := renderStandalone(page.Source, a.publicSnapshot(), item.Format)
 	if err != nil {
 		fail(w, 500, "页面渲染失败")
 		return
 	}
-	writeThemedPage(w, "page", pageThemeData(blog, *page, rendered), theme, preview != nil)
+	writeThemedPage(w, "page", data, theme, preview != nil, q)
+}
+
+func (q *PublicQuery) pageData(slug string, theme publicTheme) (themeData, error) {
+	for _, page := range q.blog.Pages {
+		if page.Slug != slug {
+			continue
+		}
+		item, _ := theme.pageTemplate(page.Template)
+		rendered, err := renderStandalone(page.Source, q.articles, item.Format)
+		if err != nil {
+			return themeData{}, err
+		}
+		return pageThemeData(q.blog, *page, rendered), nil
+	}
+	return themeData{}, fs.ErrNotExist
 }
 
 func (a *App) publicAsset(w http.ResponseWriter, r *http.Request) {

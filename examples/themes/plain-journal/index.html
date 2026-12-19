@@ -27,6 +27,7 @@
     </section>
     {{end}}
     <section aria-label="文章列表">
+      <p class="journal-meta journal-muted">共 {{.Pagination.Total}} 篇文章</p>
       {{range .Posts}}
       <article class="journal-row">
         <time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>
@@ -39,6 +40,13 @@
       <p class="journal-muted">暂无已发布文章。</p>
       {{end}}
     </section>
+    {{with .Pagination}}{{if or .PrevURL .NextURL}}
+    <nav class="journal-pagination" aria-label="文章分页">
+      {{with .PrevURL}}<a rel="prev" href="{{.}}">← 上一页</a>{{end}}
+      <span>第 {{.Page}} / {{.TotalPages}} 页</span>
+      {{with .NextURL}}<a rel="next" href="{{.}}">下一页 →</a>{{end}}
+    </nav>
+    {{end}}{{end}}
   </main>
   {{template "journal-footer" .}}
 </body>

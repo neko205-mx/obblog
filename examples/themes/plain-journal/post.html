@@ -18,6 +18,12 @@
       </p>
     </header>
     {{template "journal-content" .}}
+    {{if or .PreviousPost .NextPost}}
+    <nav class="journal-adjacent" aria-label="相邻文章">
+      {{with .PreviousPost}}<a rel="prev" href="{{.URL}}"><span>← 上一篇</span>{{.Title}}</a>{{end}}
+      {{with .NextPost}}<a rel="next" href="{{.URL}}"><span>下一篇 →</span>{{.Title}}</a>{{end}}
+    </nav>
+    {{end}}
   </main>
   {{template "journal-footer" .}}
 </body>

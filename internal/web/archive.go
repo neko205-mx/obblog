@@ -5,11 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-
-	"obblog/internal/publication"
 )
 
 const archivePath = "/archives"
@@ -32,9 +29,9 @@ type archiveStats struct {
 }
 
 type archiveYear struct {
-	Year  string
-	Open  bool
-	Posts []themePost
+	Year  string      `json:"year"`
+	Open  bool        `json:"open"`
+	Posts []themePost `json:"posts"`
 }
 
 type archiveData struct {
@@ -44,50 +41,22 @@ type archiveData struct {
 	Years                []archiveYear
 	Query, Tag, Category string
 	Matches              int
+	SearchFields         []searchField
+	Filtered             bool
 }
 
-type archiveFilter struct {
-	Query    string `json:"q"`
-	Tag      string `json:"tag"`
-	Category string `json:"category"`
-}
-
-func (f archiveFilter) url() string {
-	values := url.Values{}
-	if f.Query != "" {
-		values.Set("q", f.Query)
-	}
-	if f.Tag != "" {
-		values.Set("tag", f.Tag)
-	}
-	if f.Category != "" {
-		values.Set("category", f.Category)
-	}
-	if len(values) == 0 {
-		return archivePath
-	}
-	return archivePath + "?" + values.Encode()
-}
-
-func readArchiveFilter(r *http.Request) (archiveFilter, bool) {
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return archiveFilter{}, false
-	}
-	f := archiveFilter{Query: strings.TrimSpace(values.Get("q")), Tag: strings.TrimSpace(values.Get("tag")), Category: strings.TrimSpace(values.Get("category"))}
-	return f, len(f.Query) <= 512 && len(f.Tag) <= 256 && len(f.Category) <= 256
-}
+type searchField struct{ Name, Value string }
 
 func termKey(s string) string { return strings.ToLower(s) }
 
 func articleTerms(values []string, category bool) []archiveTerm {
 	list := make([]archiveTerm, 0, len(values))
 	for _, name := range values {
-		f := archiveFilter{Tag: name}
+		f := postQuery{Tag: name}
 		if category {
-			f = archiveFilter{Category: name}
+			f = postQuery{Category: name}
 		}
-		list = append(list, archiveTerm{Name: name, URL: f.url()})
+		list = append(list, archiveTerm{Name: name, URL: f.link(archivePath, 1)})
 	}
 	return list
 }
@@ -109,7 +78,7 @@ func addTerms(index map[string]archiveTerm, terms []string) {
 	}
 }
 
-func archiveTerms(index map[string]archiveTerm, f archiveFilter, category bool) []archiveTerm {
+func archiveTerms(index map[string]archiveTerm, f postQuery, category bool) []archiveTerm {
 	result := make([]archiveTerm, 0, len(index))
 	for key, item := range index {
 		next := f
@@ -126,7 +95,7 @@ func archiveTerms(index map[string]archiveTerm, f archiveFilter, category bool) 
 				next.Tag = ""
 			}
 		}
-		item.URL = next.url()
+		item.URL = next.link(archivePath, 1)
 		result = append(result, item)
 	}
 	slices.SortFunc(result, func(a, b archiveTerm) int {
@@ -138,91 +107,81 @@ func archiveTerms(index map[string]archiveTerm, f archiveFilter, category bool) 
 	return result
 }
 
-func buildArchive(articles map[string]*publication.Article, f archiveFilter) (archiveData, []themePost) {
+func (q *PublicQuery) archive(f postQuery) archiveData {
 	tags, categories := map[string]archiveTerm{}, map[string]archiveTerm{}
-	data := archiveData{Title: "归档", Query: f.Query, Tag: f.Tag, Category: f.Category}
-	matches := []themePost{}
-	needle, tag, category := termKey(f.Query), termKey(f.Tag), termKey(f.Category)
-	hasTerm := func(terms []string, target string) bool {
-		return target == "" || slices.ContainsFunc(terms, func(term string) bool { return termKey(term) == target })
-	}
-	for _, article := range publication.Published(articles) {
+	data := archiveData{Title: "归档", Query: f.Query, Tag: f.Tag, Category: f.Category, Filtered: f.Query != "" || f.Tag != "" || f.Category != "" || f.Year != 0 || f.Month != 0 || f.Include != "" || f.Exclude != ""}
+	for _, article := range q.posts {
 		data.Stats.Posts++
 		data.Stats.Words += article.Words
 		addTerms(tags, article.Tags)
 		addTerms(categories, article.Categories)
-		if !hasTerm(article.Tags, tag) || !hasTerm(article.Categories, category) {
-			continue
-		}
-		contains := func(term string) bool { return strings.Contains(termKey(term), needle) }
-		if !contains(article.Title) && !slices.ContainsFunc(article.Tags, contains) && !slices.ContainsFunc(article.Categories, contains) {
-			continue
-		}
-		matches = append(matches, postThemeSummary(article, nil))
 	}
-	data.Stats.Tags, data.Stats.Categories = len(tags), len(categories)
-	data.Tags, data.Categories = archiveTerms(tags, f, false), archiveTerms(categories, f, true)
-	data.Matches = len(matches)
-	return data, matches
+	data.Stats.Tags = len(tags)
+	data.Stats.Categories = len(categories)
+	data.Tags = archiveTerms(tags, f, false)
+	data.Categories = archiveTerms(categories, f, true)
+	params := f.params()
+	keys := make([]string, 0, len(params))
+	for key := range params {
+		if key != "q" {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		data.SearchFields = append(data.SearchFields, searchField{key, params.Get(key)})
+	}
+	return data
 }
 
-func (a *App) publicArchive(w http.ResponseWriter, r *http.Request) {
-	f, ok := readArchiveFilter(r)
-	if !ok {
-		fail(w, http.StatusBadRequest, "无效的归档筛选条件")
-		return
-	}
-	a.renderArchive(w, f, nil)
-}
-
-func (a *App) renderArchive(w http.ResponseWriter, f archiveFilter, preview *publicTheme) {
-	archive, posts := buildArchive(a.publicSnapshot(), f)
-	filtered := f != (archiveFilter{})
-	for _, post := range posts {
+func (archive *archiveData) group(result postResult) {
+	archive.Matches = result.Total
+	archive.Years = []archiveYear{}
+	for _, post := range result.Items {
 		year := post.PublishedAt.In(blogTimeZone).Format("2006")
 		if len(archive.Years) == 0 || archive.Years[len(archive.Years)-1].Year != year {
-			archive.Years = append(archive.Years, archiveYear{Year: year, Open: len(archive.Years) == 0 || filtered})
+			archive.Years = append(archive.Years, archiveYear{Year: year, Open: len(archive.Years) == 0 || archive.Filtered})
 		}
 		group := &archive.Years[len(archive.Years)-1]
 		group.Posts = append(group.Posts, post)
 	}
-	data := newThemeData(a.publicBlog())
-	data.Archive = &archive
-	a.renderThemedPage(w, "archive", data, preview)
 }
 
-// publicPosts exposes a public listing, not the persisted Article records.
-func (a *App) publicPosts(w http.ResponseWriter, r *http.Request) {
-	f, ok := readArchiveFilter(r)
-	if !ok {
-		fail(w, http.StatusBadRequest, "无效的文章筛选条件")
+func (a *App) publicArchive(w http.ResponseWriter, r *http.Request) {
+	a.renderPostList(w, archivePath, r.URL.RawQuery, nil)
+}
+
+func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *publicTheme) {
+	f, err := parsePostQuery(raw)
+	if err != nil {
+		fail(w, 400, err.Error())
 		return
 	}
-	const maxPage = 1_000_000
-	positive := func(key string, fallback, maximum int) (int, bool) {
-		value := r.URL.Query().Get(key)
-		if value == "" {
-			return fallback, true
+	q := a.publicQuery()
+	result, err := q.list(f, maxPostLimit)
+	if err != nil {
+		fail(w, 500, "文章渲染失败")
+		return
+	}
+	view := "index"
+	data := newThemeData(q.blog)
+	data.Posts = result.Items
+	data.Pagination = f.pagination(path, result.Total)
+	if path == archivePath {
+		view = "archive"
+		archive := q.archive(f)
+		archive.group(result)
+		data.Archive = &archive
+	}
+	if preview != nil {
+		wrap := func(target string) string {
+			if target == "" {
+				return ""
+			}
+			return "/admin/theme-preview/" + preview.info.ID + "?path=" + url.QueryEscape(target)
 		}
-		n, err := strconv.Atoi(value)
-		return n, err == nil && n > 0 && n <= maximum
+		data.Pagination.PrevURL = wrap(data.Pagination.PrevURL)
+		data.Pagination.NextURL = wrap(data.Pagination.NextURL)
 	}
-	page, validPage := positive("page", 1, maxPage)
-	limit, validLimit := positive("limit", 20, 100)
-	if !validPage || !validLimit {
-		fail(w, http.StatusBadRequest, "无效的分页参数")
-		return
-	}
-	archive, posts := buildArchive(a.publicSnapshot(), f)
-	start := min(len(posts), (page-1)*limit)
-	respond(w, struct {
-		Filters    archiveFilter `json:"filters"`
-		Stats      archiveStats  `json:"stats"`
-		Tags       []archiveTerm `json:"tags"`
-		Categories []archiveTerm `json:"categories"`
-		Total      int           `json:"total"`
-		Page       int           `json:"page"`
-		Limit      int           `json:"limit"`
-		Posts      []themePost   `json:"posts"`
-	}{f, archive.Stats, archive.Tags, archive.Categories, len(posts), page, limit, posts[start:min(start+limit, len(posts))]})
+	writeThemedPage(w, view, data, a.themeForRequest(q, preview), preview != nil, q)
 }

@@ -37,6 +37,15 @@
   </ul></details></aside>{{end}}
 </div>
 {{end}}
+{{define "paper-pagination"}}
+{{with .}}{{if or .PrevURL .NextURL}}
+<nav class="paper-pagination" aria-label="文章分页">
+  {{with .PrevURL}}<a rel="prev" href="{{.}}">← 上一页</a>{{end}}
+  <span>第 {{.Page}} / {{.TotalPages}} 页</span>
+  {{with .NextURL}}<a rel="next" href="{{.}}">下一页 →</a>{{end}}
+</nav>
+{{end}}{{end}}
+{{end}}
 {{define "paper-post-meta"}}
 <div class="paper-meta"><time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{range .Categories}}<a href="{{.URL}}">{{.Name}}</a>{{end}}</div>
 {{end}}

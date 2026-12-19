@@ -42,6 +42,20 @@ body.paper-notes {
 .paper-terms a { display: block; padding: .15rem .65rem; border: 1px solid var(--rule); border-radius: 999px; text-decoration: none; }
 .paper-terms a:is(:hover, [aria-current]) { color: var(--accent-ui); border-color: var(--accent-ui); }
 .paper-terms small, .paper-archive small { color: var(--muted); }
+.paper-pagination, .paper-adjacent { display: grid; gap: 1rem; }
+.paper-pagination { grid-template-columns: 1fr auto 1fr; align-items: center; font-size: .875rem; }
+.paper-pagination span { grid-column: 2; color: var(--muted); font-variant-numeric: tabular-nums; }
+.paper-pagination a, .paper-adjacent a { background: var(--paper); border: 1px solid var(--rule); border-radius: .65rem; padding: .65rem 1rem; text-decoration: none; }
+.paper-pagination a { justify-self: start; }
+.paper-pagination a[rel="next"] { grid-column: 3; justify-self: end; }
+.paper-pagination a:hover, .paper-adjacent a:hover { border-color: var(--accent-ui); }
+.paper-adjacent { margin-top: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.paper-adjacent a[rel="next"] { grid-column: 2; text-align: end; }
+.paper-adjacent span { display: block; color: var(--muted); font-size: .8125rem; }
+.paper-related { margin-top: 1rem; }
+.paper-related h2 { font-size: 1.125rem; }
+.paper-related ul { margin: 0; padding-inline-start: 1.25rem; }
+.paper-related li + li { margin-top: .35rem; }
 .paper-archive details + details { margin-top: .6rem; }
 .paper-archive ul { list-style: none; padding: 0; }
 .paper-archive li { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); gap: .5rem; padding-block: .3rem; }
@@ -53,6 +67,10 @@ body.paper-notes {
 .paper-social a::before { content: ''; display: inline-block; width: .5em; height: .5em; border-radius: 50%; background: var(--marker); margin-right: .4em; }
 .paper-skip:focus { transform: none; }
 @media (max-width: 640px) {
+  .paper-pagination { gap: .4rem; font-size: .8125rem; }
+  .paper-pagination a { padding-inline: .6rem; }
+  .paper-adjacent { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+  .paper-adjacent a[rel="next"] { grid-column: 1; }
   .paper-reading:has(.paper-outline) { grid-template-columns: minmax(0, 1fr); }
   .paper-outline { grid-row: 1; position: static; }
   .paper-outline ul { max-height: 12rem; }

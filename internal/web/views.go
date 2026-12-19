@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -18,23 +19,64 @@ func isViewFile(name string) bool {
 	return slices.Contains(themeViews, view) || slices.Contains(optionalThemeViews, view)
 }
 
-// The requested view stays visible as .View, even if a more general template
-// renders it. Fallback markup preserves the selected theme’s public navigation.
-func (t publicTheme) resolveView(view string) (publicTheme, string) {
-	if t.info.ID != defaultPublicTheme && t.tmpl.Lookup(view+".html") != nil {
-		return t, view
-	}
-	switch view {
-	case "category", "tag", "search", "author":
-		view = "archive"
-		if t.info.ID != defaultPublicTheme && t.tmpl.Lookup("archive.html") != nil {
-			return t, view
+// Draft and live pages render through the same layout. Preview reports a
+// broken template; readers get the next available layout, never partial HTML.
+func (a *App) renderView(view string, data themeData, t publicTheme, preview bool, q *PublicQuery) ([]byte, error) {
+	data.View = view
+	t.bindNavigation(&data, q)
+	entry := view
+	for t.info.ID != defaultPublicTheme {
+		body, err := a.executeLayout(t, entry, data, q)
+		if err == nil {
+			return t.enhance(body, view, preview), nil
+		}
+		if preview && !(errors.Is(err, errMissingView) && slices.Contains(optionalThemeViews, entry)) {
+			return nil, err
+		}
+		switch entry {
+		case "category", "tag", "search", "author":
+			entry = "archive"
+			continue
+		case "page":
+			if data.Page.Template != "" && data.Page.Template != friendsTemplateID {
+				page := *data.Page
+				page.Template = ""
+				data.Page = &page
+				continue
+			}
+		}
+		t = builtinPublicTheme
+		if data.Page != nil {
+			page := *data.Page
+			page.Fields = t.pageFields.project(nil)
+			data.Page = &page
 		}
 	}
-	if t.info.ID != defaultPublicTheme {
-		t = builtinPublicTheme
+	if _, ok := data.Menus["primary"]; !ok {
+		data.Menus["primary"] = pageLinks(q.blog.Pages)
+		data.PrimaryBound = false
 	}
-	return t, view
+	if data.Archive != nil {
+		entry = "archive"
+	}
+	return a.executeLayout(t, entry, data, q)
+}
+
+func (a *App) writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool, q *PublicQuery) {
+	body, err := a.renderView(view, data, t, preview, q)
+	if err != nil {
+		if preview {
+			fail(w, 400, fmt.Sprintf("主题预览失败：%v", err))
+		} else {
+			fail(w, 500, "页面渲染失败")
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if view == "404" {
+		w.WriteHeader(http.StatusNotFound)
+	}
+	_, _ = w.Write(body)
 }
 
 func (t publicTheme) bindNavigation(data *themeData, q *PublicQuery) {
@@ -110,7 +152,7 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 	t := a.themeForRequest(q, preview)
 	q.postFields = t.postFields
 	if !isDetail {
-		writeThemedPage(w, "404", newThemeData(q.blog), t, preview != nil, q)
+		a.writeThemedPage(w, "404", newThemeData(q.blog), t, preview != nil, q)
 		return
 	}
 	var data themeData
@@ -139,7 +181,7 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 		fail(w, 500, "内容渲染失败")
 		return
 	}
-	writeThemedPage(w, view, data, t, preview != nil, q)
+	a.writeThemedPage(w, view, data, t, preview != nil, q)
 }
 
 func (p *pagination) wrapPreview(id string) {

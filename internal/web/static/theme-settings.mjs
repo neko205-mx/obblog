@@ -103,12 +103,13 @@ export function initThemeSettings({ $, el, request, onChange }) {
       fields.disabled = locked;
       cancel.disabled = s.saving;
       reload.hidden = locked || Boolean(s.data && !s.conflict);
-      $("theme-settings-save").disabled = locked || !s.dirty || s.conflict;
+      $("theme-settings-save").disabled = locked || (!s.dirty && !s.data?.warnings?.length) || s.conflict;
       $("theme-settings-reset").disabled = locked || s.conflict;
       previewPath.disabled = locked || s.conflict;
       $("theme-settings-preview").disabled = locked || s.conflict || Boolean(s.preview);
-      $("theme-settings-state").textContent = s.loading ? "读取中…" : s.saving ? "保存中…" : s.conflict ? "版本冲突"
-        : s.preview ? "生成预览中…" : s.dirty ? "尚未保存" : s.data ? "已同步" : "读取失败";
+      const warning = s.data?.warnings?.length ? ` · ${s.data.warnings.join("；")}。原设置未改动，保存时将按当前字段替换。` : "";
+      $("theme-settings-state").textContent = (s.loading ? "读取中…" : s.saving ? "保存中…" : s.conflict ? "版本冲突"
+        : s.preview ? "生成预览中…" : s.dirty ? "尚未保存" : s.data ? "已同步" : "读取失败") + warning;
     }
     onChange();
   }
@@ -193,7 +194,7 @@ export function initThemeSettings({ $, el, request, onChange }) {
   async function loadOrSave(save) {
     const s = session;
     if (!s || s.loading || s.saving) return;
-    if (save && (!s.dirty || s.conflict || !form.reportValidity())) return;
+    if (save && ((!s.dirty && !s.data?.warnings?.length) || s.conflict || !form.reportValidity())) return;
     if (!save && s.dirty && !window.confirm("重新读取将放弃当前草稿，是否继续？")) return;
     clearPreview();
     error();

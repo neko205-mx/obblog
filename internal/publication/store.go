@@ -159,6 +159,17 @@ func (s *Store) Snapshot() map[string]*Article {
 	return cloneMap(s.articles)
 }
 
+// SearchState reads just the publication revision and page template IDs. Their
+// order matches PublicSnapshot when both reads have the same generation.
+func (s *Store) SearchState() (generation uint64, theme string, templates [PageLimit]string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i, page := range s.blog.Pages {
+		templates[i] = page.Template
+	}
+	return s.generation, s.blog.PublicTheme, templates
+}
+
 // PublicSnapshot keeps navigation, search and post visibility at the same
 // publication revision. Articles are immutable after publication.
 func (s *Store) PublicSnapshot() (map[string]*Article, *Blog, uint64) {

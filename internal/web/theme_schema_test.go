@@ -58,7 +58,7 @@ func themeSchemaFixture(t *testing.T) (*os.Root, string) {
 
 func TestThemeSchemaDefaultsAndProjection(t *testing.T) {
 	root, _ := themeSchemaFixture(t)
-	s, err := loadThemeSettingsSchema(root, "config/settings.json")
+	s, err := new(layoutCache).settings(root, "config/settings.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestThemeSchemaBuiltinAndEmpty(t *testing.T) {
 
 func TestThemeSchemaRejectsSubmittedValues(t *testing.T) {
 	root, _ := themeSchemaFixture(t)
-	s, err := loadThemeSettingsSchema(root, "config/settings.json")
+	s, err := new(layoutCache).settings(root, "config/settings.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestThemeSchemaInvalidDeclarations(t *testing.T) {
 		`"type":"select","default":"a","choices":[{"value":"b","label":"B"}]`,
 		`"type":"select","default":"","choices":[{"label":"B"}]`,
 		`"type":"select","default":"a","choices":[{"value":"a","label":"A"},{"value":"a","label":"B"}]`,
-		`"type":"repeater","default":[],"fields":[` + field + `]`, `"type":"repeater","default":[],"maxItems":25,"fields":[` + field + `]`,
+		`"type":"repeater","default":[],"fields":[` + field + `]`, `"type":"repeater","default":[],"maxItems":0,"fields":[` + field + `]`,
 		`"type":"repeater","default":[],"maxItems":2,"fields":[` + field + `,` + field + `]`,
 		`"type":"repeater","default":[],"maxItems":2,"fields":[{"id":"rows","label":"Rows","type":"repeater","default":[],"maxItems":1,"fields":[` + field + `]}]`,
 		`"type":"repeater","default":[{"unknown":true}],"maxItems":1,"fields":[` + field + `]`,
@@ -187,11 +187,11 @@ func TestThemeSchemaPathAndSizeLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "large.json"), []byte(`{"groups":[]}`+strings.Repeat(" ", 128<<10)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "large.json"), []byte(`{"groups":[]}`+strings.Repeat(" ", maxThemeFile)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"", "/config/settings.json", "../settings.json", "./config/settings.json", "config/../config/settings.json", "alias.json", "link/settings.json", "large.json"} {
-		if _, err := loadThemeSettingsSchema(root, name); err == nil {
+		if _, err := new(layoutCache).settings(root, name); err == nil {
 			t.Errorf("accepted %q", name)
 		}
 	}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ const menuEditorURL = "/admin/api/menus"
 
 type menuEditorSnapshot struct {
 	menuUpdate
+	Limits    map[string]int          `json:"limits"`
 	Locations []menuLocation          `json:"locations"`
 	Targets   map[string][]menuChoice `json:"targets"`
 }
@@ -28,6 +30,11 @@ func menuEditorRequest(t *testing.T, h http.Handler, update *menuUpdate) menuEdi
 	state := decodePageResponse[menuEditorSnapshot](t, editRequest(h, method, menuEditorURL, update), 200)
 	if state.Revision == "" || state.Theme == "" || state.Locations == nil || state.Bindings == nil || state.Menus == nil {
 		t.Fatalf("incomplete editor state: %+v", state)
+	}
+	for key, want := range map[string]int{"menus": 32, "locations": 32, "items": 128, "depth": 5} {
+		if state.Limits[key] != want {
+			t.Fatalf("wrong editor limit: %s=%d, want %d", key, state.Limits[key], want)
+		}
 	}
 	for _, key := range []string{"post", "page", "tag", "category"} {
 		if state.Targets[key] == nil {
@@ -226,5 +233,81 @@ func TestMenuInvalidInput(t *testing.T) {
 		if validateMenuLocations(locations) == nil {
 			t.Fatal(locations)
 		}
+	}
+}
+
+func TestMenuAPIPendingTargets(t *testing.T) {
+	a, _, data := publishFixture(t)
+	h := testHandler(t, a)
+	state := menuEditorRequest(t, h, nil)
+	state.Menus = []publication.Menu{{ID: "ahead", Name: "Planned", Items: []publication.MenuItem{
+		{Title: "Future page", Type: "page", Target: "future", Children: []publication.MenuItem{{Title: "Nested live link", Type: "home", Children: []publication.MenuItem{}}}},
+		{Title: "Not yet public", Type: "post", Target: strings.Repeat("a", 32), Children: []publication.MenuItem{}},
+		{Title: "Future tag", Type: "tag", Target: "future-tag", Children: []publication.MenuItem{}},
+		{Title: "Future category", Type: "category", Target: "future-category", Children: []publication.MenuItem{}},
+		{Title: "Archive", Type: "archive", Children: []publication.MenuItem{}},
+	}}}
+	state.Bindings["primary"] = "ahead"
+	menuEditorRequest(t, h, &state.menuUpdate)
+	a = reopenRuntime(t, data).app
+	saved := menuEditorRequest(t, testHandler(t, a), nil)
+	if len(saved.Menus) != 1 || len(saved.Menus[0].Items) != 5 || saved.Menus[0].Items[0].Target != "future" {
+		t.Fatal(saved.Menus)
+	}
+	if items := menuAt(t, a, "primary"); len(items) != 1 || items[0].URL != archivePath {
+		t.Fatal(items)
+	}
+	if body := publicGet(a, "/").Body.String(); strings.Contains(body, "Nested live link") || strings.Contains(body, "Future page") {
+		t.Fatal("pending subtree leaked into HTML")
+	}
+	if _, err := a.publications.CreatePage(publication.PageInput{Slug: "future", Title: "Now available"}); err != nil {
+		t.Fatal(err)
+	}
+	if items := menuAt(t, a, "primary"); len(items) != 2 || items[0].URL != "/pages/future" || len(items[0].Children) != 1 || items[0].Children[0].URL != "/" {
+		t.Fatal(items)
+	}
+}
+
+func TestMenuAPILimits(t *testing.T) {
+	a, _, _ := publishFixture(t)
+	h := testHandler(t, a)
+	state := menuEditorRequest(t, h, nil)
+	locations := make([]menuLocation, state.Limits["locations"])
+	for i := range locations {
+		locations[i] = menuLocation{ID: fmt.Sprintf("slot-%d", i), Label: "Slot"}
+	}
+	if err := validateMenuLocations(locations); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMenuLocations(append(locations, menuLocation{ID: "extra", Label: "Extra"})); err == nil {
+		t.Fatal("too many locations")
+	}
+	for i := 0; i < state.Limits["menus"]; i++ {
+		state.Menus = append(state.Menus, publication.Menu{ID: fmt.Sprintf("nav-%d", i), Name: "Menu", Items: []publication.MenuItem{}})
+	}
+	items := []publication.MenuItem{}
+	for i := 0; i < state.Limits["depth"]; i++ {
+		items = []publication.MenuItem{{Title: "Home", Type: "home", Children: items}}
+	}
+	for i := state.Limits["depth"]; i < state.Limits["items"]; i++ {
+		items = append(items, publication.MenuItem{Type: "archive", Title: "Archive", Children: []publication.MenuItem{}})
+	}
+	state.Menus[0].Items = items
+	state.Bindings["primary"] = "nav-0"
+	saved := menuEditorRequest(t, h, &state.menuUpdate)
+	if len(saved.Menus) != state.Limits["menus"] {
+		t.Fatal("menu limit truncated")
+	}
+	tree := menuAt(t, a, "primary")
+	if len(tree) != len(items) {
+		t.Fatal("root items truncated")
+	}
+	depth := 0
+	for len(tree) > 0 {
+		depth++
+		tree = tree[0].Children
+	}
+	if depth != state.Limits["depth"] {
+		t.Fatal("menu tree truncated")
 	}
 }

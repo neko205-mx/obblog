@@ -155,7 +155,7 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 	q := a.publicQuery()
 	theme := a.themeForRequest(q, preview)
 	if path == "/author" && q.blog.Author == "" {
-		writeThemedPage(w, "404", newThemeData(q.blog), theme, preview != nil, q)
+		a.writeThemedPage(w, "404", newThemeData(q.blog), theme, preview != nil, q)
 		return
 	}
 	q.postFields = theme.postFields
@@ -192,5 +192,5 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 	if preview != nil {
 		data.Pagination.wrapPreview(preview.info.ID)
 	}
-	writeThemedPage(w, view, data, theme, preview != nil, q)
+	a.writeThemedPage(w, view, data, theme, preview != nil, q)
 }

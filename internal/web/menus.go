@@ -66,6 +66,14 @@ func publicMenuItems(items []publication.MenuItem, visible publication.VisibleMe
 	return out
 }
 
+func pageLinks(pages []*publication.BlogPage) []themeMenuItem {
+	items := make([]themeMenuItem, 0, len(pages))
+	for _, page := range pages {
+		items = append(items, themeMenuItem{Title: page.Title, URL: publication.PageURL(page.Slug), Children: []themeMenuItem{}})
+	}
+	return items
+}
+
 func (t publicTheme) resolveMenus(q *PublicQuery) map[string][]themeMenuItem {
 	result := make(map[string][]themeMenuItem, len(t.menus))
 	bindings := q.blog.MenuBindings[t.info.ID]
@@ -83,9 +91,7 @@ func (t publicTheme) resolveMenus(q *PublicQuery) map[string][]themeMenuItem {
 				}
 			}
 		} else if location.ID == "primary" {
-			for _, page := range q.blog.Pages {
-				items = append(items, themeMenuItem{Title: page.Title, URL: publication.PageURL(page.Slug), Children: []themeMenuItem{}})
-			}
+			items = pageLinks(q.blog.Pages)
 		}
 		result[location.ID] = items
 	}
@@ -179,5 +185,9 @@ func (a *App) menuSettings(w http.ResponseWriter, r *http.Request) {
 		"revision": a.publications.MenuRevision(q.blog, t.info.ID, ids), "theme": t.info.ID,
 		"locations": append([]menuLocation{}, t.menus...), "menus": append([]publication.Menu{}, q.blog.Menus...),
 		"bindings": bindings, "targets": menuChoices(q),
+		"limits": map[string]int{
+			"menus": publication.MenuLimit, "locations": publication.MenuLimit,
+			"items": publication.MenuItemLimit, "depth": publication.MenuDepthLimit,
+		},
 	})
 }

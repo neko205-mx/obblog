@@ -131,8 +131,8 @@ test("custom template styles stay in the preview document", async t => {
   await waitPreview();
   const preview = $("editor-preview");
   assert.equal(preview.html, undefined);
-  assert.equal(preview.children[0].textContent, exercise.title);
-  const frame = preview.children[1];
+  assert.equal(preview.children.length, 1);
+  const frame = preview.children[0];
   assert.equal(frame.tag, "iframe");
   assert.equal(frame.attributes.sandbox, undefined);
   assert.equal(frame.srcdoc, fragment);
@@ -175,7 +175,7 @@ test("full layouts add only the selected template's fields, render one preview d
   const layout = { ...exercise, layout: "full", fields: [{ id: "showWords", type: "boolean", default: true, label: "Words" }] };
   const { $, calls } = setup(t, { catalog: () => ({ templates: [layout], pages: [], limit: 12, fieldTheme: "sample",
     pageFields: [{ id: "subtitle", type: "text", default: "Intro", label: "Subtitle" }] }),
-    preview: () => ({ previewHTML: "<!doctype html><h1>Title</h1>", fullPage: true }) });
+    preview: () => ({ previewHTML: "<!doctype html><h1>Title</h1>" }) });
   await settle();
   $("page-template-open").onclick();
   $("page-template-apply").onclick();

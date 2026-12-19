@@ -148,11 +148,40 @@ func TestPublicSearchThemeFormatChange(t *testing.T) {
 	if got := searchPublic(t, a, "CardDescription"); got.Total != 1 {
 		t.Fatal("missed visible card description", got)
 	}
+	for i, theme := range []string{defaultPublicTheme, id} {
+		if err := a.publications.SetPublicTheme(theme); err != nil {
+			t.Fatal(err)
+		}
+		if got := searchPublic(t, a, "CardDescription"); got.Total != i {
+			t.Fatal("stale format after theme switch", theme, got)
+		}
+	}
 	if err := os.WriteFile(path, manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if got := searchPublic(t, a, "CardDescription"); got.Total != 0 {
 		t.Fatal("stale card description", got)
+	}
+}
+
+func TestPublicSearchCacheHit(t *testing.T) {
+	a, _, _ := queryFixture(t)
+	first, err := a.searchDocuments(t.Context())
+	if err != nil || len(first) != 4 {
+		t.Fatal(len(first), err)
+	}
+	for range 3 {
+		next, err := a.searchDocuments(t.Context())
+		if err != nil || len(next) != len(first) || &next[0] != &first[0] {
+			t.Fatal("index not reused", err)
+		}
+	}
+	if _, err := a.publications.Set(a.vault, "query-0.md", false, nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	next, err := a.searchDocuments(t.Context())
+	if err != nil || len(next) != 3 || &next[0] == &first[0] {
+		t.Fatal("index not refreshed", err)
 	}
 }
 

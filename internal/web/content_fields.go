@@ -41,7 +41,7 @@ func (fields contentFields) project(source map[string]any) map[string]any {
 	for _, f := range fields {
 		out[f.ID] = f.Default
 		if value, ok := source[f.ID]; ok {
-			if _, public, err := f.resolveValue(nil, "", value); err == nil {
+			if _, public, err := f.resolveValue(nil, "", value, nil); err == nil {
 				out[f.ID] = public
 			}
 		}
@@ -82,7 +82,7 @@ func (a *App) pageFieldsInput(w http.ResponseWriter, theme publicTheme, input *p
 		fail(w, 400, "无效的页面字段")
 		return false
 	}
-	values, _, err := resolveThemeFields(nil, theme.info.ID, fields, input.Fields)
+	values, _, err := resolveThemeFields(nil, theme.info.ID, fields, input.Fields, nil)
 	if err == nil && !markdown.ValidContentFields(values) {
 		err = markdown.ErrPublicFields
 	}

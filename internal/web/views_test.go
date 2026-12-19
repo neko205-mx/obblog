@@ -144,9 +144,8 @@ func TestFullLayoutTimelineAndMissingTemplate(t *testing.T) {
 	in := map[string]any{"title": "My chronology", "slug": "history", "template": item.ID, "source": "Lead body", "fieldTheme": "paper-notes", "fields": map[string]any{"showWords": false, "subtitle": "History description"}}
 	draft := decodePageResponse[struct {
 		PreviewHTML, HTML string
-		FullPage          bool
 	}](t, editRequest(h, "POST", pagesAPI+"/preview", in), 200)
-	if !draft.FullPage || !strings.Contains(draft.PreviewHTML, "History description") || strings.Contains(draft.HTML, "timeline.css") || publicGet(a, "/pages/history").Code != 404 {
+	if !strings.Contains(draft.PreviewHTML, "History description") || strings.Contains(draft.HTML, "timeline.css") || publicGet(a, "/pages/history").Code != 404 {
 		t.Fatal(draft)
 	}
 	page := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, in), 201)

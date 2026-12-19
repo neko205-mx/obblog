@@ -92,8 +92,8 @@ export function initMenus({ $, el, request }) {
   function renderItems(focusItem, focusField = "title") {
     list.replaceChildren();
     const total = countItems(current.items);
-    $("menu-add-item").disabled = total >= 64;
-    $("menu-count").textContent = `${total} / 64`;
+    $("menu-add-item").disabled = total >= data.limits.items;
+    $("menu-count").textContent = `${total} / ${data.limits.items}`;
     $("menu-empty").hidden = total > 0;
     let focus;
 
@@ -138,19 +138,27 @@ export function initMenus({ $, el, request }) {
             const stale = value && !options.has(value);
             const fill = () => {
               pick.onfocus = pick.onpointerdown = null;
-              pick.replaceChildren(option("", options.size ? "请选择目标" : "暂无可选目标"));
-              if (stale) pick.append(option(item.target, `已失效：${item.target}`));
+              pick.replaceChildren(option("", options.size ? "选择目标或手动填写" : "暂无可选目标"));
+              if (stale) pick.append(option(item.target, `暂不可用：${item.target}`));
               for (const [value, label] of options) pick.append(option(value, label));
               pick.value = value;
             };
             // Avoid multiplying a large post list by every row on first paint.
             if (options.size > 100) {
-              pick.append(option(value, stale ? `已失效：${item.target}` : options.get(value) || "请选择目标"));
+              pick.append(option(value, stale ? `暂不可用：${item.target}` : options.get(value) || "选择目标或手动填写"));
               pick.onfocus = pick.onpointerdown = fill;
             } else fill();
             pick.onchange = () => { updateTarget(item.type, pick.value); target.firstChild.focus(); };
             target.append(pick);
-            if (stale) target.append(el("small", "menu-stale", "目标已失效，公开导航将跳过此项及其子项。"));
+            if (!value) {
+              const manual = el("input");
+              const label = { page: "短地址", post: "文章 ID", category: "分类名称", tag: "标签名称" }[item.type];
+              manual.placeholder = `或手动填写${label}`;
+              manual.setAttribute("aria-label", `第 ${number} 项${label}`);
+              manual.oninput = () => { item.target = manual.value.trim(); changed(); };
+              target.append(manual);
+            }
+            if (stale) target.append(el("small", "menu-stale", "目标未上线或已失效，公开导航将跳过此项及其子项。"));
           } else if (item.type === "external") {
             const input = el("input");
             input.type = "url";
@@ -182,7 +190,7 @@ export function initMenus({ $, el, request }) {
         const move = to => { items.splice(i, 1); items.splice(to, 0, item); };
         action("上移", i === 0, () => move(i - 1));
         action("下移", i === items.length - 1, () => move(i + 1));
-        action("缩进", i === 0 || pos.length + height(item) > 3, () => {
+        action("缩进", i === 0 || pos.length + height(item) > data.limits.depth, () => {
           items[i - 1].children.push(item);
           items.splice(i, 1);
         });
@@ -208,7 +216,7 @@ export function initMenus({ $, el, request }) {
 
   function render(activeID) {
     current = draft.menus.find(menu => menu.id === activeID) || draft.menus[0];
-    $("menus-new").disabled = draft.menus.length >= 16;
+    $("menus-new").disabled = draft.menus.length >= data.limits.menus;
     $("menu-details").hidden = !current;
     $("menus-empty").hidden = Boolean(current);
     renderLocations();
@@ -219,6 +227,8 @@ export function initMenus({ $, el, request }) {
 
   function accept(result) {
     data = result;
+    const { menus, items, depth } = data.limits;
+    $("menu-limits").textContent = `可建立 ${menus} 个菜单，每个菜单最多 ${items} 项、${depth} 层。`;
     draft = {
       menus: (data.menus || []).map(({ id, name, items }) => ({ id, name, items: copyItems(items) })),
       bindings: { ...data.bindings },
@@ -277,7 +287,7 @@ export function initMenus({ $, el, request }) {
   select.onchange = () => render(select.value);
   name.oninput = () => { current.name = name.value; renderLocations(); changed(); };
   $("menus-new").onclick = () => {
-    if (!draft || locked() || draft.menus.length >= 16) return;
+    if (!draft || locked() || draft.menus.length >= data.limits.menus) return;
     let id;
     do { id = `menu-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`; }
     while (draft.menus.some(menu => menu.id === id));
@@ -295,7 +305,7 @@ export function initMenus({ $, el, request }) {
     (current ? select : $("menus-new")).focus();
   };
   $("menu-add-item").onclick = () => {
-    if (!current || locked() || countItems(current.items) >= 64) return;
+    if (!current || locked() || countItems(current.items) >= data.limits.items) return;
     const item = { type: "home", title: types.home, target: "", children: [] };
     current.items.push(item);
     renderItems(item);

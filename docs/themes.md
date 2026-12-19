@@ -1,6 +1,6 @@
 # 博客主题
 
-管理员手动将主题目录放入 `<数据目录>/themes/`，确保服务用户可读，在「外观」中预览并启用。主题失效时使用内置主题，不改正文。
+管理员手动将主题目录放入 `<数据目录>/themes/`，确保服务用户可读，在「外观」中预览并启用。主题清单失效时使用内置主题，单个布局故障只回退受影响的页面。
 
 ```bash
 mkdir -p data/themes
@@ -19,7 +19,7 @@ cp -R examples/themes/plain-journal data/themes/
 2. 选择首页、归档、已有的文章或独立页，点「预览草稿」。预览只使用本次提交的草稿和已发布内容，修改字段后需要重新预览。
 3. 点「保存设置」写入当前站点所选主题的配置。已启用主题的变更会在下次访问时生效，其他主题还需单独点「启用主题」。恢复默认须确认并保存，取消关闭可放弃草稿。
 
-设置按站点和主题 ID 保存在发布目录的 `theme-<主题ID>.json`，切换主题不会清空。遇到版本冲突时先保留本地修改，再点「重新读取」。声明或已保存的配置无效时，检查「外观」中的错误并修复对应文件。系统不会覆盖损坏的数据。所有字段都可能展示在公开页面，**不要填写密钥或私人资料**。
+设置按站点和主题 ID 保存在发布目录的 `theme-<主题ID>.json`，切换主题不会清空。遇到版本冲突时先保留本地修改，再点「重新读取」。主题升级后，新增项使用默认值，删除项不再展示，类型或范围不匹配的旧值暂用默认值。后台会提示被忽略或替换的字段，包括重复组的子字段。查看和预览不改原文件；明确保存后，才按当前声明整体替换设置。若设置文件损坏或版本不支持，须修复文件，不会自动覆盖。所有字段都可能展示在公开页面，**不要填写密钥或私人资料**。
 
 ## 目录与接口
 
@@ -46,7 +46,7 @@ cp -R examples/themes/plain-journal data/themes/
 | `page.html` | `.Page`、`.Content`、`.Headings` |
 | `archive.html`（可选） | `.Posts`、`.Pagination`、`.Archive`（`Stats`、`Tags`、`Categories`、`Years`、`Matches`、`Filtered`）；未提供时使用内置归档 |
 
-公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。使用下方的资源声明加载交互模块。
+公共变量有 `.Site`（标题、描述、作者、页脚和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。使用下方的资源声明加载交互模块。
 
 ## 交互主题
 
@@ -81,7 +81,7 @@ go run .
 }
 ```
 
-每个主题最多 32 个资源，`path` 是 `assets/` 下的唯一普通文件，不能使用外部地址、符号链接或隐藏路径。省略 `views` 表示所有视图；提供时必须是非空、无重复的[视图名](#视图和模板回退)数组。`views` 控制加载和投影，不是文件访问权限。
+`path` 是 `assets/` 下的唯一普通文件，不能使用外部地址、符号链接或隐藏路径。省略 `views` 表示所有视图；提供时必须是非空、无重复的[视图名](#视图和模板回退)数组。`views` 控制加载和投影，不是文件访问权限。
 
 - `style`：本地 `.css`，由服务端加入页面，脚本关闭时仍有效。
 - `media`：`.mp3`、`.ogg`、`.wav`、`.m4a`、`.mp4`、`.webm`。用 `{{index .Media "audio/intro.ogg"}}` 或 `config.media["audio/intro.ogg"]` 获取公开地址，支持 Range 播放。仅声明的文件可经 `/theme-media/<主题ID>/<路径>` 读取。
@@ -126,11 +126,13 @@ export function mount({ root, signal, config, query, navigate }) {
 
 归档条件按非空 `q`、`category`、`tag` 的顺序选择专用模板，筛选条件仍取交集。搜索视图使用[文章列表筛选](publishing.md#列表参数)，不是全文搜索接口。作者页使用 `.Site.Author` 与当前单作者站点的公开文章，不读取管理账户。上述列表视图都可读取 `.Archive`、`.Posts` 和 `.Pagination`。未知 API、管理路径及资源错误不作为主题页面处理。
 
-「外观 → 更多预览」可选择已有独立页、筛选结果、作者和 404，或输入如 `/archives?tag=Go&page=2` 的站内路径。预览不启用主题，不转发到其他服务。模板缺失和错误不同：缺少可选入口按表回退；模板解析或试渲染失败会让主题不可用，运行时渲染失败则回退到内置页面。
+「外观 → 更多预览」可选择已有独立页、筛选结果、作者和 404，或输入如 `/archives?tag=Go&page=2` 的站内路径。预览不启用主题，不转发到其他服务。缺少可选入口按表回退；预览遇到模板错误时显示原因。公开访问时，专用归档布局出错先试主题归档，功能页布局出错先试普通页面，仍不可用才回退内置布局。404 出错仍返回 HTTP 404。
+
+公开 JSON 查询只读取主题清单中的声明；HTML 入口的语法或渲染错误不会改变 API 字段。普通阅读只加载当前入口、相应功能页和共享片段，按内容变化更新内存中的解析结果。各入口之间不共享定义，复用的 `define` 请放入 `partials/*.html`；其他文件不计入片段，也不再限制片段数量。共享片段中的语法错误可能影响多个布局。
 
 ## 导航菜单
 
-主题在 `theme.json` 中声明最多 16 个位置，例如：
+主题在 `theme.json` 中声明最多 32 个位置，例如：
 
 ```json
 {
@@ -155,7 +157,7 @@ export function mount({ root, signal, config, query, navigate }) {
 <nav>{{template "links" .Menus.primary}}</nav>
 ```
 
-后台操作和公开查询见[导航菜单管理](publishing.md#导航菜单管理)。站点菜单与位置绑定分开保存，不要用 `.Site.Navigation` 替代已绑定的菜单；它只列出独立页，不代表用户的菜单树。
+后台操作和公开查询见[导航菜单管理](publishing.md#导航菜单管理)。站点菜单与位置绑定分开保存。主导航统一使用 `.Menus.primary`，主题需声明 `primary` 位置，无需自行拼接独立页。
 
 ## 文章查询与分页
 
@@ -194,13 +196,13 @@ export function mount({ root, signal, config, query, navigate }) {
 | `randomPosts 3` | 不重复的随机文章；同一请求中相同查询保持结果一致 |
 | `relatedPosts .Post.ID 3` | 与当前文章有共同标签或分类的其他文章，按发布时间倒序，见 [Paper Notes 示例](../examples/themes/paper-notes/post.html) |
 
-数量可以是 1–100 的整数字面量或值为整数的数字设置（如 `recentPosts .Options.count`）。每次渲染最多调用 32 次，累计返回最多 500 条，未命中的查询累计扫描最多 200,000 篇。重复查询复用结果，但仍计调用次数和返回条数。片段和外层模板共用预算，超限会在预览中报错，公开页按主题失败规则回退。
+数量可以是 1–100 的整数字面量或值为整数的数字设置（如 `recentPosts .Options.count`）。每次渲染最多执行 32 次未命中的模板查询，累计返回最多 500 条、扫描最多 200,000 篇。相同查询直接复用本次请求的结果，包括空列表，不再重复计入三项上限。片段和外层模板共用预算，超限会在预览中报错，公开页按主题失败规则回退。
 
 文章页可用 `{{with .PreviousPost}}<a href="{{.URL}}">{{.Title}}</a>{{end}}` 输出更早一篇，`.NextPost` 对应更晚一篇。没有相邻文章时 `with` 块不输出内容。
 
 ## 内容字段
 
-在 `theme.json` 根对象中声明可选的 `postFields` 和 `pageFields`。每个数组最多 32 项，沿用下方设置字段的 `id`、`label`、`type`、`default` 与校验规则，但不支持 `repeater`。`image` 内容字段只接受空值、无凭据 HTTPS 图片或站点图片；主题包自带图片用 `asset` 或主题设置。`postFields` 不能占用 `cover`、`summary`、`sticky`、`format`。
+在 `theme.json` 根对象中声明可选的 `postFields` 和 `pageFields`。每个数组最多 128 项，沿用下方设置字段的 `id`、`label`、`type`、`default` 与校验规则，但不支持 `repeater`。`image` 内容字段只接受空值、无凭据 HTTPS 图片或站点图片；主题包自带图片用 `asset` 或主题设置。`postFields` 不能占用 `cover`、`summary`、`sticky`、`format`。
 
 ```json
 {
@@ -230,7 +232,7 @@ export function mount({ root, signal, config, query, navigate }) {
 
 ## 声明主题设置
 
-`theme.json` 最大 16 KiB，`apiVersion` 必须是 `2`。`settings` 可省略，填写时指向主题目录下的相对 `.json` 文件，最大 128 KiB。文件和路径不能含符号链接。声明须为 UTF-8 JSON，不接受重复键、未知字段或 `null`。
+`apiVersion` 必须是 `2`。`settings` 可省略，填写时指向主题目录下的相对 `.json` 文件。主题清单、设置声明和 HTML 模板按单文件限制为 1 MiB。文件和路径不能含符号链接。声明须为 UTF-8 JSON，不接受重复键、未知字段或 `null`。
 
 例如把以下内容保存为 `settings.json`，即可在后台生成一个带开关和可排序卡片的分组。
 
@@ -267,42 +269,42 @@ export function mount({ root, signal, config, query, navigate }) {
 {{end}}
 ```
 
-最多 16 个组，每组至少一个字段，总共最多 128 个字段（含子字段）。组和字段 ID 需匹配 `^[a-z][A-Za-z0-9_]{0,63}$`，不能使用 `constructor`、`prototype` 等对象保留名。组 ID 不重复，顶层字段 ID 跨组唯一，重复组子字段 ID 在该组内唯一。每个字段必填 `id`、`label`、`type`、`default`，可附 `description`（最多 1000 字节）。组标题和字段、选项标签不能为空，最多 120 字节。
+每组至少一个字段，分组及设置字段数量不另设限。组和字段 ID 需匹配 `^[a-z][A-Za-z0-9_]{0,63}$`，不能使用 `constructor`、`prototype` 等对象保留名。组 ID 不重复，顶层字段 ID 跨组唯一，重复组子字段 ID 在该组内唯一。每个字段必填 `id`、`label`、`type`、`default`，可附 `description`（最多 1000 字节）。组标题和字段、选项标签不能为空，最多 120 字节。
 
 | `type` | 值与限制 |
 | --- | --- |
 | `text` / `textarea` | 字符串，分别最多 1024 字节、16 KiB |
 | `boolean` | `true` 或 `false` |
 | `number` | 有限数字，可用 `min`、`max` 限制范围，包含端点 |
-| `select` | 字符串，必须匹配 `choices` 中一个选项。每项含唯一字符串 `value`（最多 256 字节）和 `label`，共 1–64 项 |
+| `select` | 字符串，必须匹配 `choices` 中一个选项。每项含唯一字符串 `value`（最多 256 字节）和 `label`，至少一项 |
 | `color` | 六位十六进制颜色，如 `#406c50` |
 | `url` | 空字符串、无凭据的 HTTPS 地址或以单个 `/` 开头的站内路径，最多 2048 字节 |
 | `image` | 空字符串、[站点图片](publishing.md#站点图片)、无凭据的 HTTPS 地址或 `assets/` 内已有位图的相对路径。填 `photos/cover.webp` 时，模板收到 `/theme-assets/<主题ID>/photos/cover.webp`。不能直接引用知识库路径 |
-| `repeater` | 对象数组，`maxItems` 必填且为 1–24，`fields` 声明 1–16 个子字段。不能嵌套重复组 |
+| `repeater` | 对象数组，`maxItems` 由主题指定为正整数，`fields` 至少声明一个子字段。不能嵌套重复组 |
 
 ## 后台接口
 
-以下接口需要登录。`GET /admin/api/themes` 的 `themes[].hasSettings` 标识是否有设置项。
+以下接口需要登录。`GET /admin/api/themes` 的 `themes[].hasSettings` 标识是否有设置项，`warning` 提示布局检查发现的问题。
 
 - `GET /admin/api/site-media` 返回当前站点的 `items`，每项有 `url` 和 `size`（字节）。`POST` 同地址提交单张 `multipart/form-data` 图片，字段为 `file`。成功返回 201 和 `{url, size}`。`GET /site-media/{blob}` 为公开图片地址，不需要登录。
 - `GET /admin/api/pages` 包含通用 `pageFields`、`fieldTheme` 主题 ID，以及 `templates` 中各模板的 `layout`、`fields` 和初稿。独立页详情含 `fields` 和 `fieldTheme`。创建、编辑或预览时按当前声明同时提交这两项，更新仍需要 `revision`。不传两项则保留已保存值。类型错误返回 400，主题 ID 过期返回 409。
-- `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values` 和 `revision`。无设置项返回 404。
+- `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values`、`revision` 和旧值与声明不一致时的 `warnings`。无设置项返回 404。
 - `PUT /admin/api/themes/{id}/settings` 用 `application/json` 提交 `{ "revision": "读取时返回的修订号", "values": { "showCards": false, "cards": [] } }`，成功后返回新的完整设置和修订号。`values` 是整份替换，省略的字段使用声明默认值，显式空字符串、空数组和 `false` 按字段类型保留。请求体最多 512 KiB，补全后的值最多 256 KiB。
 - `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/author`、`/posts/<ID>`、`/pages/<短地址>` 或 `/404`。首页、作者页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览在独立页面或编辑器内的预览框中显示。
-- 保存和草稿预览均会校验声明、值及试渲染结果。修订号过期返回 409，需重新读取后再编辑。
+- 保存和草稿预览都严格校验输入，未知字段仍会被拒绝。启用和保存前检查全部布局，草稿只预览所选视图。修订号过期返回 409，需重新读取后再编辑。
 
 ## 独立页面模板
 
-`pageTemplates` 可省略，最多 16 个。每项需要唯一 `id`、`label` 和 `page-templates/<id>.html`，可附同名 `.md` 初稿（最多 32 KiB）。`format` 默认 `markdown`，设为 `friend-links` 时可使用 `.FriendLinks` 和[友链卡片](publishing.md#独立页面)。
+`pageTemplates` 可省略，不单独限制模板个数。每项需要唯一 `id`、`label` 和 `page-templates/<id>.html`，可附同名 `.md` 初稿（最多 32 KiB）。`format` 默认 `markdown`，设为 `friend-links` 时可使用 `.FriendLinks` 和[友链卡片](publishing.md#独立页面)。
 
 | 声明 | 行为 |
 | --- | --- |
 | `layout: "fragment"`（默认） | HTML 只渲染正文，结果交给 `page.html` 的 `.Content`。见 [Plain Journal 简介](../examples/themes/plain-journal/page-templates/profile.html) |
 | `layout: "full"` | HTML 输出完整文档，不再套用 `page.html`。使用 `.Content` 输出安全渲染后的 Markdown，用 `{{.PageStyles}}` 在 `<head>` 引用本页样式 |
 | `style` | 仅使用 `assets/` 内存在的 CSS，片段模式自动引入；不影响其他页面 |
-| `fields` | 只对选用该模板的页面增加[内容字段](#内容字段)，通过 `.Page.Fields` 读取；和通用 `pageFields` 合计最多 32 项，ID 不得重复 |
+| `fields` | 只对选用该模板的页面增加[内容字段](#内容字段)，通过 `.Page.Fields` 读取；和通用 `pageFields` 合计最多 128 项，ID 不得重复 |
 | `postsPerPage` | 1–100，省略或 0 表示不加载文章列表。启用后 `.Posts` 为按发布时间倒序排列的当前页文章，忽略置顶，`.Pagination` 链接使用该独立页自身的短地址。只接受 `?page=N`，计入模板查询预算 |
 
 [Paper Notes 清单](../examples/themes/paper-notes/theme.json)和[时光轴模板](../examples/themes/paper-notes/page-templates/timeline.html)展示了完整布局、初稿、字数开关和局部 CSS 的组合。用 `{{month .PublishedAt}}` 按北京时间得到 `YYYY-MM`，在遍历 `.Posts` 时检测月份变化。模板可以使用其他文章查询函数，不需要注册新的路由。
 
-`POST /admin/api/pages/preview` 在使用主题模板时返回 `previewHTML`。独立页编辑器把它放在独立的预览框内，避免页面样式影响编辑器。模板失效时正文仍可编辑；恢复模板后可继续使用原来的字段值。
+`POST /admin/api/pages/preview` 在使用主题模板时返回 `previewHTML`，其中片段也会套用正式的页面布局，不需要再单独添加标题。独立页编辑器把它放在独立的预览框内，避免页面样式影响编辑器。模板失效时正文仍可编辑；恢复模板后可继续使用原来的字段值。

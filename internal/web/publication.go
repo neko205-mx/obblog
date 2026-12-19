@@ -162,6 +162,8 @@ func (a *App) listStandalonePages(w http.ResponseWriter, r *http.Request) {
 		notes = append(notes, linkableNote{Path: path})
 	}
 	theme := a.effectivePublicTheme()
+	// Missing starters are reported by theme status, not a reason to block editing.
+	templates, _ := a.pageTemplateCatalog(theme)
 	respond(w, struct {
 		FieldTheme    string                    `json:"fieldTheme"`
 		PageFields    contentFields             `json:"pageFields"`
@@ -169,7 +171,7 @@ func (a *App) listStandalonePages(w http.ResponseWriter, r *http.Request) {
 		Limit         int                       `json:"limit"`
 		LinkableNotes []linkableNote            `json:"linkableNotes"`
 		Templates     []pageTemplate            `json:"templates"`
-	}{theme.info.ID, theme.pageFields, pages, publication.PageLimit, notes, theme.pageTemplateCatalog()})
+	}{theme.info.ID, theme.pageFields, pages, publication.PageLimit, notes, templates})
 }
 
 func (a *App) getStandalonePage(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +299,7 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := a.publicQuery()
-	theme := a.publicThemeFor(q.blog.PublicTheme)
+	theme := a.themeForRequest(q, nil)
 	if !a.pageFieldsInput(w, theme, &input) {
 		return
 	}
@@ -311,7 +313,6 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	preview := struct {
 		*markdown.Result
 		PreviewHTML string `json:"previewHTML,omitempty"`
-		FullPage    bool   `json:"fullPage,omitempty"`
 		Warning     string `json:"templateWarning,omitempty"`
 	}{Result: rendered}
 	if input.Template != "" && !found {
@@ -319,26 +320,13 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	} else if item.entry != "" {
 		// Metadata is still allowed to be incomplete while editing a draft.
 		page := publication.BlogPage{Title: input.Title, Slug: input.Slug, Template: input.Template, ThemeFields: map[string]map[string]any{theme.info.ID: input.Fields}}
-		bound, err := theme.withQuery(q)
 		data := theme.pageThemeData(q.blog, page, rendered)
-		data.View = "page"
-		data.Media = theme.mediaFor("page")
-		theme.bindNavigation(&data, q)
-		if err == nil {
-			err = q.populatePage(&data, item, "")
-		}
-		if err == nil && item.Layout == "full" {
-			var full []byte
-			full, err = bound.execute("page", data)
+		q.postFields = theme.postFields
+		if err = q.populatePage(&data, item, ""); err == nil {
+			var body []byte
+			body, err = a.renderView("page", data, theme, true, q)
 			if err == nil {
-				preview.PreviewHTML = string(theme.enhance(full, "page", true))
-				preview.FullPage = true
-			}
-		} else if err == nil {
-			var fragment template.HTML
-			fragment, err = bound.executePageFragment(item, data)
-			if err == nil {
-				preview.PreviewHTML = string(theme.enhance([]byte(themeFragmentPreview(item, fragment)), "page", true))
+				preview.PreviewHTML = string(body)
 			}
 		}
 		if err != nil {
@@ -621,13 +609,7 @@ func renderStandalone(source string, articles map[string]*publication.Article, f
 	}
 	rendered.HTML = standaloneImageSource.ReplaceAllStringFunc(rendered.HTML, func(tag string) string {
 		value := html.UnescapeString(tag[len(`<img src="`) : len(tag)-1])
-		// Match what browsers interpret; Go's URL parser and browsers disagree
-		// about backslashes and unescaped control characters.
-		if strings.ContainsAny(value, "\\\r\n\t") {
-			return "<img"
-		}
-		u, err := url.Parse(value)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		if !publication.ValidLink(value, false) {
 			return "<img"
 		}
 		return tag

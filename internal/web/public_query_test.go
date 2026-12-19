@@ -187,6 +187,14 @@ func TestRelatedPostsAPI(t *testing.T) {
 	}
 }
 
+func distinctRecentQueries(start, count int) string {
+	var output strings.Builder
+	for i := range count {
+		fmt.Fprintf(&output, `{{len (recentPosts %d)}}`, start+i)
+	}
+	return output.String()
+}
+
 func TestPageFragmentQueryScope(t *testing.T) {
 	a, data, _ := queryFixture(t)
 	root := filepath.Join(data, "themes", "feed")
@@ -211,7 +219,7 @@ func TestPageFragmentQueryScope(t *testing.T) {
 	}
 	input := map[string]string{"slug": "links", "title": "Links", "source": "Page text", "template": "feed/sample"}
 	preview := decodePageResponse[struct{ PreviewHTML string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
-	if len(publicPostIDTokens(preview.PreviewHTML)) != 3 {
+	if len(publicPostIDTokens(preview.PreviewHTML)) != 6 {
 		t.Fatal(preview.PreviewHTML)
 	}
 	page := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, input), 201)
@@ -222,8 +230,8 @@ func TestPageFragmentQueryScope(t *testing.T) {
 		}
 	}
 	// Neither piece alone exceeds the call limit. Together they must fail.
-	for _, name := range []string{"page.html", "page-templates/sample.html"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(strings.Repeat(`{{len (recentPosts 1)}}`, 17)), 0600); err != nil {
+	for i, name := range []string{"page.html", "page-templates/sample.html"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(distinctRecentQueries(1+i*17, 17)), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,7 +290,7 @@ func TestThemeQueryFunctionsAndPreview(t *testing.T) {
 	if got := publicGet(a, posts[0].URL).Body.String(); !strings.HasPrefix(got, "Gamma|Alpha,|") || strings.Contains(got, "Beta") {
 		t.Fatal(got)
 	}
-	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte(`{{if gt .Pagination.Total 1}}`+strings.Repeat(`{{len (recentPosts 1)}}`, 33)+`{{else}}OK{{end}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte(`{{if gt .Pagination.Total 1}}`+distinctRecentQueries(1, maxTemplateQueries+1)+`{{else}}OK{{end}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if w := editRequest(h, "GET", preview+"/", nil); w.Code != 400 || !strings.Contains(w.Body.String(), "32") {
@@ -293,31 +301,84 @@ func TestThemeQueryFunctionsAndPreview(t *testing.T) {
 	}
 }
 
-func TestPublicQueryBudgetAndConcurrency(t *testing.T) {
+func TestTemplateQueryCacheHitsAreFree(t *testing.T) {
+	a, _, _ := queryFixture(t)
+	q := a.publicQuery()
+	for _, raw := range []string{"limit=2", "tag=absent"} {
+		f, _ := parsePostQuery(raw)
+		first, err := q.templateList(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls, scans, rows := q.calls, q.scans, q.rows
+		for range maxTemplateQueries + 1 {
+			got, err := q.templateList(f)
+			if err != nil || got.Total != first.Total || len(got.Items) != len(first.Items) {
+				t.Fatal(got, err)
+			}
+		}
+		if q.calls != calls || q.scans != scans || q.rows != rows {
+			t.Fatal("cache hits consumed budget")
+		}
+	}
+}
+
+func TestQueryDictPairs(t *testing.T) {
+	var pairs []any
+	for i := range 13 {
+		pairs = append(pairs, fmt.Sprintf("key%d", i), i)
+	}
+	if got, err := queryDict(pairs...); err != nil || len(got) != 13 {
+		t.Fatal(got, err)
+	}
+	for _, bad := range [][]any{{"key"}, {"key", 1, "key", 2}, {"", 1}, {1, 2}} {
+		if _, err := queryDict(bad...); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestPublicQueryBudget(t *testing.T) {
 	articles := map[string]*publication.Article{}
-	for i := range 101 {
+	for i := range maxQueryRows + 1 {
 		id := fmt.Sprintf("%032x", i+1)
 		articles[id] = &publication.Article{ID: id, Enabled: true, Title: "same", PublishedAt: time.Unix(0, 0), Source: "Public"}
 	}
 	q := newPublicQuery(articles, publication.DefaultBlog(), 0)
 	f, _ := parsePostQuery("orderBy=title&limit=100")
-	for range 5 {
+	for f.Page = 1; f.Page <= 5; f.Page++ {
 		got, err := q.templateList(f)
-		if err != nil || got.Total != 101 || len(got.Items) != 100 || !slices.IsSortedFunc(got.Items, func(a, b themePost) int { return strings.Compare(a.ID, b.ID) }) {
+		if err != nil || got.Total != len(articles) || len(got.Items) != 100 || !slices.IsSortedFunc(got.Items, func(a, b themePost) int { return strings.Compare(a.ID, b.ID) }) {
 			t.Fatal(err, got.Total)
 		}
 	}
-	if len(q.excerpts) != 100 || q.scans != 101 {
-		t.Fatal("repeated query did extra work or rendered off-page post")
+	if _, err := q.templateList(f); err != errQueryRows || len(q.excerpts) != maxQueryRows {
+		t.Fatal("row budget failed", err)
 	}
-	if _, err := q.templateList(f); err == nil {
-		t.Fatal("missing row budget")
+	f.Page = 1
+	if got, err := q.templateList(f); err != nil || len(got.Items) != 100 {
+		t.Fatal("cached page unavailable at row limit", err)
 	}
-	q.scans = maxQueryScans
-	f.Page = 2
-	if _, err := q.templateList(f); err == nil || len(q.excerpts) != 100 {
+}
+
+func TestPublicQueryScanBudget(t *testing.T) {
+	// Empty results can still require full scans; hit that limit before the call limit.
+	q := newPublicQuery(nil, publication.DefaultBlog(), 0)
+	q.posts = make([]*publication.Article, maxQueryScans/10)
+	for i := range q.posts {
+		q.posts[i] = &publication.Article{ID: fmt.Sprintf("%032x", i+1)}
+	}
+	for i := range 10 {
+		if _, err := q.templateList(postQuery{Year: 2000 + i, Page: 1, Limit: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := q.templateList(postQuery{Year: 2010, Page: 1, Limit: 1}); err == nil {
 		t.Fatal("scan budget failed")
 	}
+}
+
+func TestPublicQueryConcurrency(t *testing.T) {
 	a, _, _ := queryFixture(t)
 	var wg sync.WaitGroup
 	for i := range 12 {

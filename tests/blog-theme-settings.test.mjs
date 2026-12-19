@@ -172,13 +172,13 @@ test("preview request accepts an actual 404 HTML response but not non-HTML error
   await assert.rejects(request("preview"), { status: 404 });
 });
 
-function editorFixture(t, handle) {
+function editorFixture(t, handle, warnings = []) {
   const groups = [{ id: "home", title: "Home", fields: [
     { id: "visible", type: "boolean", label: "Visible", default: true },
     { id: "cards", type: "repeater", label: "Cards", maxItems: 2, default: [{ title: "default" }],
       fields: [{ id: "title", type: "text", label: "Title", default: "new" }] },
   ] }];
-  const data = { id: "journal", revision: "rev1", groups, values: { visible: true, cards: [{ title: "original" }] } };
+  const data = { id: "journal", revision: "rev1", groups, warnings, values: { visible: true, cards: [{ title: "original" }] } };
   const catalog = { active: "default", effective: "default", themes: themes.map(theme => ({ ...theme, hasSettings: theme.id === data.id })) };
   const ui = setup(async (url, options) => {
     if (url === "/admin/api/themes") return catalog;
@@ -276,4 +276,21 @@ test("draft preview uses its own document, late replies are ignored and conflict
   assert.equal(ui.row(0).value, "original");
   ui.editor("cancel").onclick();
   assert.equal(ui.editor("fields").children.length, 0);
+});
+
+
+test("changed declarations show a warning and can be explicitly saved without editing unrelated fields", async t => {
+  const writes = [];
+  const ui = editorFixture(t, (_, options, data) => {
+    writes.push(options.method);
+    return { ...data, warnings: [], revision: "updated" };
+  }, ["removedSetting"]);
+  await ui.open();
+  assert.match(ui.editor("state").textContent, /removedSetting/);
+  assert.deepEqual(writes, []);
+  assert.equal(ui.editor("save").disabled, false);
+  await ui.submit();
+  assert.deepEqual(writes, ["PUT"]);
+  assert.doesNotMatch(ui.editor("state").textContent, /removedSetting/);
+  assert.equal(ui.editor("save").disabled, true);
 });

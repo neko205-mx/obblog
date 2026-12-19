@@ -6,6 +6,7 @@ import { initMenus } from "../internal/web/static/menus.mjs";
 const markup = readFileSync(new URL("../internal/web/static/settings.html", import.meta.url), "utf8");
 const entry = (title, children = []) => ({ title, type: "home", target: "", children });
 const catalog = () => ({
+  limits: { menus: 32, locations: 32, items: 128, depth: 5 },
   revision: "rev1", theme: "default", locations: [{ id: "primary", label: "Header" }, { id: "footer", label: "Footer" }],
   bindings: {}, menus: [], targets: {
     page: [{ value: "intro", label: "Personal profile" }], post: [{ value: "a".repeat(32), label: "First article" }],
@@ -51,6 +52,7 @@ function setup(t, data = catalog(), handle) {
   return {
     $, menus, writes, button, edit, inputs, confirm: value => { confirm = value; },
     title: i => field(i, 0), type: i => field(i, 1), target: i => field(i, 2).firstChild,
+    manual: i => field(i, 2).children[1],
     location: i => $("menu-bindings").children[i].firstChild,
     add: () => $("menu-add-item").onclick(), save: () => $("menus-save").onclick(),
   };
@@ -68,7 +70,7 @@ test("navigation drafts move nested items intact and persist the active theme's 
   for (const title of ["A", "B", "C", "D"]) { ui.add(); edit(ui.title(ui.inputs("input").length - 1), title); }
   ui.button(3, "缩进").onclick(); // D under C
   ui.button(2, "缩进").onclick(); // C and D under B
-  assert.equal(ui.button(1, "缩进").disabled, true);
+  assert.equal(ui.button(1, "缩进").disabled, false);
   ui.button(1, "上移").onclick();
   ui.button(2, "提升").onclick(); // D becomes sibling of C
   ui.button(1, "下移").onclick();
@@ -170,12 +172,15 @@ test("conflicts and unsuccessful theme changes preserve drafts until explicit re
 test("only one menu request can run at a time and limits include descendants", async t => {
   const pending = Promise.withResolvers();
   const data = catalog();
-  data.menus = Array.from({ length: 16 }, (_, i) => ({ id: `m${i}`, name: `Menu ${i}`, items: [] }));
-  data.menus[0].items.push(entry("A", Array.from({ length: 63 }, () => entry("B"))));
+  data.limits = { menus: 2, locations: 2, items: 4, depth: 2 };
+  data.menus = Array.from({ length: data.limits.menus }, (_, i) => ({ id: `m${i}`, name: `Menu ${i}`, items: [] }));
+  data.menus[0].items.push(entry("A", Array.from({ length: data.limits.items - 1 }, () => entry("B"))));
   const ui = setup(t, data, async options => options ? pending.promise : data);
   await ui.menus.showTab(true);
   assert.equal(ui.$("menus-new").disabled, true);
   assert.equal(ui.$("menu-add-item").disabled, true);
+  assert.equal(ui.$("menu-count").textContent, "4 / 4");
+  assert.equal(ui.button(2, "缩进").disabled, true);
   ui.edit(ui.$("menus-select"), "m1");
   ui.add();
   const saving = ui.save();
@@ -187,4 +192,37 @@ test("only one menu request can run at a time and limits include descendants", a
   await saving;
   assert.equal(ui.menus.busy, false);
   assert.equal(ui.menus.dirty, false);
+});
+
+test("manual targets remain editable while unavailable and are resolved on reload", async t => {
+  const data = catalog();
+  const ui = setup(t, data);
+  await ui.menus.showTab(true);
+  ui.$("menus-new").onclick();
+  ui.add();
+  ui.edit(ui.type(0), "page");
+  ui.edit(ui.manual(0), "future");
+  await ui.save();
+  assert.equal(ui.writes[0].menus[0].items[0].target, "future");
+  assert.equal(ui.target(0).value, "future");
+  assert.equal(ui.inputs("small").length, 1);
+  data.targets.page.push({ value: "future", label: "Now published" });
+  await ui.$("menus-reload").onclick();
+  assert.equal(ui.target(0).value, "future");
+  assert.equal(ui.inputs("small").length, 0);
+});
+
+test("indentation includes the entire subtree up to the depth returned by the site", async t => {
+  const ui = setup(t);
+  await ui.menus.showTab(true);
+  ui.$("menus-new").onclick();
+  for (let i = 0; i < 6; i++) ui.add();
+  for (let i = 5; i >= 2; i--) ui.button(i, "缩进").onclick();
+  assert.equal(ui.button(1, "缩进").disabled, true);
+  await ui.save();
+  let items = ui.writes[0].menus[0].items;
+  assert.equal(items.length, 2);
+  let depth = 0;
+  while (items.length) { depth++; items = items.at(-1).children; }
+  assert.equal(depth, 5);
 });

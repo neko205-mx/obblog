@@ -23,8 +23,10 @@ func ValidFieldName(id string) bool {
 	return fieldName.MatchString(id)
 }
 
+const maxContentFields = 128
+
 func ValidContentFields(fields map[string]any) bool {
-	if len(fields) > 32 {
+	if len(fields) > maxContentFields {
 		return false
 	}
 	size := 0
@@ -59,7 +61,7 @@ func ValidPostFormat(value string) bool {
 }
 
 func (m *PublicationFrontMatter) extractPublicFields(node *yaml.Node) error {
-	if node == nil || node.Kind != yaml.MappingNode || node.Tag != "!!map" || len(node.Content) > 72 {
+	if node == nil || node.Kind != yaml.MappingNode || node.Tag != "!!map" || len(node.Content) > 2*(maxContentFields+4) {
 		return ErrPublicFields
 	}
 	seen := map[string]bool{}

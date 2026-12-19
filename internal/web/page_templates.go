@@ -1,12 +1,10 @@
 package web
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
-	"os"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -57,10 +55,7 @@ var friendsPageTemplate = pageTemplate{
 	Source: "欢迎访问这些站点。\n\n- [示例博客](https://example.com/ \"这里填写一句简介\")\n- [另一站点](https://example.org/) — 简介写在链接后\n",
 }
 
-func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, common contentFields, tmpl *template.Template) ([]pageTemplate, error) {
-	if len(specs) > 16 {
-		return nil, errors.New("一个主题最多可注册 16 个页面模板")
-	}
+func declarePages(themeID string, specs []pageTemplateSpec, common contentFields) ([]pageTemplate, error) {
 	seen := map[string]bool{}
 	var result []pageTemplate
 	for _, spec := range specs {
@@ -97,34 +92,9 @@ func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, 
 			if !strings.EqualFold(path.Ext(spec.Style), ".css") || themeAssetType(spec.Style) == "" {
 				return nil, fmt.Errorf("页面模板 %q 的 style 必须是主题 assets 内的 CSS 文件", spec.ID)
 			}
-			file, err := openThemeFile(root, "assets/"+spec.Style)
-			if err != nil {
-				return nil, fmt.Errorf("页面模板 %q 的样式文件不可用", spec.ID)
-			}
-			file.Close()
-			item.style = "/theme-assets/" + themeID + "/" + spec.Style
+			item.style = spec.Style
 		}
-		base := "page-templates/" + spec.ID
-		item.entry = base + ".html"
-		raw, err := readThemeFile(root, item.entry, 128<<10)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tmpl.New(item.entry).Parse(string(raw)); err != nil {
-			return nil, err
-		}
-		if _, err := root.Lstat(base + ".md"); err == nil {
-			source, err := readThemeFile(root, base+".md", 32<<10)
-			if err != nil {
-				return nil, err
-			}
-			if !utf8.Valid(source) {
-				return nil, fmt.Errorf("%s.md 必须是 UTF-8", base)
-			}
-			item.Source = string(source)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("无法读取 %s.md", base)
-		}
+		item.entry = "page-templates/" + spec.ID + ".html"
 		seen[item.ID] = true
 		result = append(result, item)
 	}
@@ -143,8 +113,40 @@ func (t publicTheme) pageTemplate(id string) (pageTemplate, bool) {
 	return pageTemplate{}, false
 }
 
-func (t publicTheme) pageTemplateCatalog() []pageTemplate {
-	return append([]pageTemplate{friendsPageTemplate}, t.pageTemplates...)
+// Starters are editor data. Do not open them when rendering a published page.
+func (a *App) pageTemplateCatalog(t publicTheme) ([]pageTemplate, error) {
+	entries := append([]pageTemplate{friendsPageTemplate}, t.pageTemplates...)
+	if len(t.pageTemplates) == 0 {
+		return entries, nil
+	}
+	root, err := a.openTheme(t.info.ID)
+	if err != nil {
+		return entries, err
+	}
+	defer root.Close()
+	var warning error
+	for i := 1; i < len(entries); i++ {
+		item := &entries[i]
+		if item.style != "" {
+			f, err := openThemeFile(root, "assets/"+item.style)
+			if err != nil {
+				warning = fmt.Errorf("页面模板 %s 的样式文件不可用", item.ID)
+			} else {
+				f.Close()
+			}
+		}
+		name := strings.TrimSuffix(item.entry, ".html") + ".md"
+		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		raw, err := readThemeFile(root, name, 32<<10)
+		if err != nil || !utf8.Valid(raw) {
+			warning = fmt.Errorf("无法读取 %s 的 UTF-8 初稿（最多 32 KiB）", name)
+			continue
+		}
+		item.Source = string(raw)
+	}
+	return entries, warning
 }
 
 func (t publicTheme) acceptsPageTemplate(id string) bool {
@@ -200,19 +202,6 @@ func (q *PublicQuery) populatePage(data *themeData, item pageTemplate, raw strin
 	return nil
 }
 
-func (t publicTheme) executePageFragment(item pageTemplate, data themeData) (template.HTML, error) {
-	// The editor can preview a fragment without executing the outer page.
-	data.Options = t.options
-	var body bytes.Buffer
-	if err := t.tmpl.ExecuteTemplate(&body, item.entry, data); err != nil {
-		return "", err
-	}
-	if len(bytes.TrimSpace(body.Bytes())) == 0 {
-		return "", errors.New("页面模板输出为空")
-	}
-	return template.HTML(body.String()), nil
-}
-
 func (t publicTheme) pageThemeData(blog *publication.Blog, page publication.BlogPage, rendered *markdown.Result) themeData {
 	data := newThemeData(blog)
 	projected := t.publicPage(&page)
@@ -221,20 +210,13 @@ func (t publicTheme) pageThemeData(blog *publication.Blog, page publication.Blog
 	return data
 }
 
-func templateStyleLinks(item pageTemplate) template.HTML {
+func (t publicTheme) templateStyleLinks(item pageTemplate) template.HTML {
 	var links strings.Builder
 	if item.Format == friendLinksFormat {
 		links.WriteString(`<link rel="stylesheet" href="/page-templates.css">`)
 	}
 	if item.style != "" {
-		links.WriteString(`<link rel="stylesheet" href="` + template.HTMLEscapeString(item.style) + `">`)
+		links.WriteString(`<link rel="stylesheet" href="` + template.HTMLEscapeString("/theme-assets/"+t.info.ID+"/"+item.style) + `">`)
 	}
 	return template.HTML(links.String())
-}
-
-// Give a fragment its own document so its layout does not affect the editor.
-func themeFragmentPreview(item pageTemplate, content template.HTML) string {
-	return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-		`<link rel="stylesheet" href="/admin/palette.css"><style>body{margin:0;padding:10px;background:var(--bg);color:var(--text);font:15px/1.65 var(--sans);overflow-wrap:anywhere}a{color:var(--accent)}</style>` +
-		string(templateStyleLinks(item)) + `</head><body><main>` + string(content) + `</main></body></html>`
 }

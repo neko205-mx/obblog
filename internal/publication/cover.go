@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"net/url"
 	"path"
 	"strings"
-	"unicode"
 
 	"obblog/internal/markdown"
 	"obblog/internal/vault"
@@ -25,14 +23,7 @@ func (a *Article) PublicCoverURL() string {
 }
 
 func validCoverURL(value string) bool {
-	if value == "" || ValidSiteMediaURL(value) {
-		return true
-	}
-	if len(value) > 2048 || strings.Contains(value, `\`) || strings.ContainsFunc(value, unicode.IsSpace) || strings.ContainsFunc(value, unicode.IsControl) {
-		return false
-	}
-	u, err := url.Parse(value)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
+	return value == "" || ValidSiteMediaURL(value) || ValidLink(value, false)
 }
 
 func (s *Store) prepareCover(v *vault.Vault, snapshot *vault.Snapshot, article *Article, meta markdown.PublicationFrontMatter) error {

@@ -8,7 +8,6 @@ import (
 	"html"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -24,17 +23,14 @@ type themeResource struct {
 var themeMediaTypes = map[string]string{".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "video/mp4", ".webm": "video/webm"}
 
 // Resource declarations describe which entry points to load, not permissions.
-func (t *publicTheme) loadResources(root *os.Root, m themeManifest) error {
-	if len(m.Resources) > 32 {
-		return errors.New("主题资源过多")
-	}
-	for i, key := range m.PublicOptions {
-		if _, ok := t.options[key]; !ok || slices.Contains(m.PublicOptions[:i], key) {
-			return fmt.Errorf("公开选项不存在或重复：%s", key)
+func (t publicTheme) checkResources() error {
+	for i, key := range t.publicOptions {
+		if slices.Contains(t.publicOptions[:i], key) {
+			return fmt.Errorf("重复的公开选项：%s", key)
 		}
 	}
 	seen := map[string]bool{}
-	for _, res := range m.Resources {
+	for _, res := range t.resources {
 		if !validAssetPath(res.Path) || seen[res.Path] || res.Views != nil && len(res.Views) == 0 {
 			return fmt.Errorf("无效或重复的主题资源：%q", res.Path)
 		}
@@ -62,21 +58,14 @@ func (t *publicTheme) loadResources(root *os.Root, m themeManifest) error {
 		default:
 			return fmt.Errorf("不支持的资源类型：%q", res.Type)
 		}
-		f, err := openThemeFile(root, name)
-		if err != nil {
-			return fmt.Errorf("无法读取主题资源 %q", res.Path)
-		}
-		f.Close()
 	}
-	t.resources = m.Resources
-	t.publicOptions = m.PublicOptions
 	return nil
 }
 
 func (a *App) serveThemeMedia(w http.ResponseWriter, r *http.Request) {
 	id, name := r.PathValue("id"), r.PathValue("file")
-	t, err := a.loadPublicTheme(id)
-	if err != nil || !slices.ContainsFunc(t.resources, func(res themeResource) bool { return res.Type == "media" && res.Path == name }) {
+	t := a.publicThemeFor(id)
+	if t.info.ID != id || !validAssetPath(name) || themeMediaTypes[path.Ext(name)] == "" || !slices.ContainsFunc(t.resources, func(res themeResource) bool { return res.Type == "media" && res.Path == name }) {
 		http.NotFound(w, r)
 		return
 	}
@@ -146,7 +135,9 @@ func (t publicTheme) enhance(body []byte, view string, preview bool) []byte {
 	if len(modules) > 0 {
 		options := map[string]any{}
 		for _, k := range t.publicOptions {
-			options[k] = t.options[k]
+			if v, ok := t.options[k]; ok {
+				options[k] = v
+			}
 		}
 		config, err := json.Marshal(map[string]any{"theme": t.info.ID, "revision": t.info.Version, "view": view, "preview": preview, "modules": modules, "options": options, "media": t.mediaFor(view)})
 		if err != nil {

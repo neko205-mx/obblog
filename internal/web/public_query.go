@@ -347,12 +347,6 @@ func (q *PublicQuery) matching(f postQuery) []*publication.Article {
 // Always paginate before rendering. Reuse only public summaries, never full
 // documents, so an additional query doesn't retain every page's HTML.
 func (q *PublicQuery) list(f postQuery, remaining int) (postResult, error) {
-	if result, ok := q.cache[f]; ok {
-		if len(result.Items) > remaining {
-			return postResult{}, errQueryRows
-		}
-		return result, nil
-	}
 	matches := q.matching(f)
 	start := min(len(matches), (f.Page-1)*f.Limit)
 	page := matches[start:min(len(matches), start+f.Limit)]
@@ -384,23 +378,25 @@ func (q *PublicQuery) templateList(f postQuery) (postResult, error) {
 	if f.Limit < 1 || f.Limit > maxPostLimit {
 		return postResult{}, errors.New("查询数量必须在 1–100 之间")
 	}
-	q.calls++
-	if q.calls > maxTemplateQueries {
+	// A layout, its fragments and the main list share this request's results.
+	if result, ok := q.cache[f]; ok {
+		return result, nil
+	}
+	if q.calls >= maxTemplateQueries {
 		return postResult{}, fmt.Errorf("模板查询超过 %d 次", maxTemplateQueries)
 	}
-	if _, ok := q.cache[f]; !ok {
-		q.scans += len(q.posts)
-	}
-	if q.scans > maxQueryScans {
+	if q.scans+len(q.posts) > maxQueryScans {
 		return postResult{}, fmt.Errorf("模板累计扫描超过 %d 篇文章", maxQueryScans)
 	}
+	q.calls++
+	q.scans += len(q.posts)
 	result, err := q.list(f, maxQueryRows-q.rows)
 	q.rows += len(result.Items)
 	return result, err
 }
 
 func queryDict(args ...any) (map[string]any, error) {
-	if len(args)%2 != 0 || len(args) > 24 {
+	if len(args)%2 != 0 {
 		return nil, errors.New("dict 需要成对的查询键和值")
 	}
 	m := map[string]any{}

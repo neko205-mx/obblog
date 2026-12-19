@@ -10,6 +10,7 @@ import (
 )
 
 type themeSettingsResponse struct {
+	Warnings     []string
 	ID, Revision string
 	Groups       []themeSettingsGroup
 	Values       map[string]any

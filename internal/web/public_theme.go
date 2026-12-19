@@ -31,6 +31,7 @@ var themeAssetTypes = map[string]string{
 var themeViews = []string{"index", "post", "page"}
 
 const themeAPIVersion = 2
+const maxThemeFile = 1 << 20
 
 type themeManifest struct {
 	Resources     []themeResource    `json:"resources"`
@@ -53,9 +54,13 @@ type publicThemeInfo struct {
 	Description string `json:"description"`
 	HasSettings bool   `json:"hasSettings"`
 	Error       string `json:"error,omitempty"`
+	Warning     string `json:"warning,omitempty"`
 }
 
 type publicTheme struct {
+	settingsFile           string
+	layouts                *layoutCache
+	warnings               []string
 	resources              []themeResource
 	publicOptions          []string
 	menus                  []menuLocation
@@ -71,10 +76,8 @@ type publicTheme struct {
 
 // Only these values cross the template boundary. Never embed publication or
 // vault records here: they hold source paths, private references and raw data.
-type themeLink struct{ Title, URL string }
 type themeSite struct {
 	Title, Description, Author, Footer, Mode, Accent string
-	Navigation                                       []themeLink
 	ArchiveURL                                       string
 }
 type themePost struct {
@@ -131,9 +134,6 @@ func newThemeData(blog *publication.Blog) themeData {
 		Footer: blog.Footer, Mode: blog.Theme, Accent: blog.Accent,
 		ArchiveURL: archivePath,
 	}}
-	for _, page := range blog.Pages {
-		data.Site.Navigation = append(data.Site.Navigation, themeLink{page.Title, publication.PageURL(page.Slug)})
-	}
 	if blog.Theme == "light" || blog.Theme == "dark" {
 		data.ThemeAttr = template.HTMLAttr(` data-theme="` + blog.Theme + `"`)
 	}
@@ -229,7 +229,7 @@ func openThemeFile(root *os.Root, name string) (*os.File, error) {
 func readThemeFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	file, err := openThemeFile(root, name)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取 %s", name)
+		return nil, fmt.Errorf("无法读取 %s: %w", name, err)
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
@@ -239,20 +239,22 @@ func readThemeFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func (a *App) loadPublicTheme(id string) (publicTheme, error) {
-	if id == defaultPublicTheme {
-		return a.bindThemeSettings(builtinPublicTheme, nil)
+// This projection reads the declaration only. HTML, editor starters and
+// saved display options do not determine which fields a JSON API returns.
+func (a *App) publicThemeFor(id string) publicTheme {
+	if id != defaultPublicTheme {
+		if root, err := a.openTheme(id); err == nil {
+			defer root.Close()
+			if t, err := a.themeCache.declaration(root, id); err == nil {
+				return t
+			}
+		}
 	}
-	theme := publicTheme{info: publicThemeInfo{ID: id, Name: id}}
-	root, err := a.openTheme(id)
-	if err != nil {
-		return theme, errors.New("主题目录不存在或无法读取")
-	}
-	defer root.Close()
-	data, err := readThemeFile(root, "theme.json", 16<<10)
-	if err != nil {
-		return theme, err
-	}
+	return builtinPublicTheme
+}
+
+func parseDeclaration(id string, data []byte) (publicTheme, error) {
+	theme := publicTheme{info: publicThemeInfo{ID: id, Name: id}, layouts: &layoutCache{}}
 	var manifest themeManifest
 	if err := decodeThemeJSON(data, &manifest); err != nil {
 		return theme, fmt.Errorf("theme.json: %w", err)
@@ -276,132 +278,117 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 		return theme, err
 	}
 	if manifest.Settings != nil {
-		theme.schema, err = loadThemeSettingsSchema(root, *manifest.Settings)
-		if err != nil {
-			return theme, err
+		if *manifest.Settings == "" {
+			return theme, errors.New("主题设置路径不能为空")
 		}
-		theme.info.HasSettings = len(theme.schema.Groups) > 0
+		theme.settingsFile = *manifest.Settings
 	}
-	// Parsing needs function signatures only. Actual queries are bound to a
-	// clone at execution time, never to this prototype.
-	tmpl := template.New("public").Funcs(themeFunctions(id)).Funcs(queryFunctions(nil)).Option("missingkey=error")
-	parse := func(name string) error {
-		raw, err := readThemeFile(root, name, 128<<10)
-		if err != nil {
-			return err
-		}
-		_, err = tmpl.New(path.Base(name)).Parse(string(raw))
-		return err
-	}
-	partials, err := openThemeDir(root, "partials")
-	if err == nil {
-		dir, err := partials.Open(".")
-		if err != nil {
-			partials.Close()
-			return theme, errors.New("无法读取 partials")
-		}
-		entries, err := dir.ReadDir(33)
-		dir.Close()
-		partials.Close()
-		if err != nil && err != io.EOF || len(entries) > 32 {
-			return theme, errors.New("partials 最多可有 32 个文件")
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if path.Ext(name) != ".html" {
-				continue
-			}
-			if isViewFile(name) {
-				return theme, errors.New("partials 不可使用入口模板的文件名")
-			}
-			if err := parse("partials/" + name); err != nil {
-				return theme, err
-			}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return theme, errors.New("无法读取 partials")
-	}
-	for _, view := range themeViews {
-		if err := parse(view + ".html"); err != nil {
-			return theme, err
-		}
-	}
-	for _, view := range optionalThemeViews {
-		name := view + ".html"
-		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return theme, fmt.Errorf("无法读取 %s", name)
-		}
-		if err := parse(name); err != nil {
-			return theme, err
-		}
-	}
-	theme.pageTemplates, err = loadPageTemplates(root, id, manifest.PageTemplates, theme.pageFields, tmpl)
-	if err != nil {
+	theme.resources, theme.publicOptions = manifest.Resources, manifest.PublicOptions
+	if err := theme.checkResources(); err != nil {
 		return theme, err
 	}
-	theme.tmpl = tmpl
-	theme, err = a.bindThemeSettings(theme, root)
-	if err == nil {
-		err = theme.loadResources(root, manifest)
-	}
+	pages, err := declarePages(id, manifest.PageTemplates, theme.pageFields)
+	theme.pageTemplates = pages
 	return theme, err
 }
 
-// Never execute the external theme's parsed prototype. Both validation and
-// rendering get their own clone, with the same query shared by all fragments.
-func (t publicTheme) withQuery(q *PublicQuery) (publicTheme, error) {
-	q.postFields = t.postFields
-	if t.info.ID == defaultPublicTheme {
-		return t, nil
+// Settings and query functions are bound to a request, never to the shared layout.
+func (a *App) loadPublicTheme(id string) (publicTheme, error) {
+	if id == defaultPublicTheme {
+		return a.bindThemeSettings(builtinPublicTheme, nil)
 	}
-	clone, err := t.tmpl.Clone()
+	root, err := a.openTheme(id)
+	if err != nil {
+		return publicTheme{info: publicThemeInfo{ID: id, Name: id}}, errors.New("主题目录不存在或无法读取")
+	}
+	defer root.Close()
+	t, err := a.themeCache.declaration(root, id)
 	if err != nil {
 		return t, err
 	}
-	t.tmpl = clone.Option("missingkey=error").Funcs(queryFunctions(q))
-	return t, nil
+	if t.settingsFile != "" {
+		t.schema, err = t.layouts.settings(root, t.settingsFile)
+		if err != nil {
+			return t, err
+		}
+		t.info.HasSettings = len(t.schema.Groups) > 0
+	}
+	return a.bindThemeSettings(t, root)
 }
 
-func (t publicTheme) execute(view string, data themeData) ([]byte, error) {
+// Bind query helpers to a fresh clone. Both the fragment and its outer
+// layout use that same clone, including when previewing an unsaved page.
+func (a *App) executeLayout(t publicTheme, view string, data themeData, q *PublicQuery) ([]byte, error) {
 	data.Options = t.options
 	data.Media = t.mediaFor(data.View)
-	var out bytes.Buffer
 	name := view
+	var item pageTemplate
+	if view == "page" && data.Page != nil {
+		item, _ = t.pageTemplate(data.Page.Template)
+	}
 	if t.info.ID != defaultPublicTheme {
 		name += ".html"
-	}
-	if view == "page" && data.Page != nil {
-		if item, ok := t.pageTemplate(data.Page.Template); ok {
-			if item.Layout == "full" {
-				data.PageStyles = templateStyleLinks(item)
-				name = item.entry
-			} else {
-				if item.entry != "" {
-					fragment, err := t.executePageFragment(item, data)
-					if err != nil {
-						return nil, err
-					}
-					data.Content = fragment
-				}
-				// Fragments do not own the surrounding document head.
-				data.Content = templateStyleLinks(item) + data.Content
-			}
+		fragment := item.entry
+		if item.Layout == "full" {
+			name, fragment = item.entry, ""
+		}
+		var err error
+		t.tmpl, err = a.layout(t, name, fragment, q)
+		if err != nil {
+			return nil, err
 		}
 	}
-	if err := t.tmpl.ExecuteTemplate(&out, name, data); err != nil {
+	if item.Layout == "full" {
+		data.PageStyles = t.templateStyleLinks(item)
+	} else if item.ID != "" {
+		if item.entry != "" {
+			body, err := executeHTML(t.tmpl, item.entry, data)
+			if err != nil {
+				return nil, err
+			}
+			data.Content = template.HTML(body)
+		}
+		data.Content = t.templateStyleLinks(item) + data.Content
+	}
+	return executeHTML(t.tmpl, name, data)
+}
+
+func executeHTML(tmpl *template.Template, name string, data themeData) ([]byte, error) {
+	var out bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&out, name, data); err != nil {
 		return nil, err
 	}
 	if len(bytes.TrimSpace(out.Bytes())) == 0 {
-		return nil, errors.New("主题输出为空")
+		return nil, fmt.Errorf("%s 输出为空", name)
 	}
 	return out.Bytes(), nil
 }
 
-func (t publicTheme) validate() error {
+func (a *App) validateTheme(t publicTheme) error {
+	if t.info.ID != defaultPublicTheme {
+		for _, key := range t.publicOptions {
+			if _, ok := t.options[key]; !ok {
+				return fmt.Errorf("公开选项不存在：%s", key)
+			}
+		}
+		root, err := a.openTheme(t.info.ID)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		for _, res := range t.resources {
+			file, err := openThemeFile(root, "assets/"+res.Path)
+			if err != nil {
+				return fmt.Errorf("无法读取主题资源 %q", res.Path)
+			}
+			file.Close()
+		}
+		if _, err := a.pageTemplateCatalog(t); err != nil {
+			return err
+		}
+	}
 	data := themeData{
-		Site:    themeSite{Title: "示例博客", Navigation: []themeLink{{"示例页面", "/pages/example"}}},
+		Site:    themeSite{Title: "示例博客"},
 		Content: template.HTML("<p>示例正文</p>"), Headings: []markdown.Heading{{ID: "example", Text: "示例章节", Level: 2}},
 	}
 	stamp := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -412,11 +399,7 @@ func (t publicTheme) validate() error {
 		q := newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0)
 		fixture.View = view
 		t.bindNavigation(&fixture, q)
-		bound, err := t.withQuery(q)
-		if err != nil {
-			return err
-		}
-		_, err = bound.execute(view, fixture)
+		_, err := a.executeLayout(t, view, fixture, q)
 		return err
 	}
 	page := themePage{Fields: t.pageFields.project(nil), Title: "示例页面", URL: "/pages/example", UpdatedAt: stamp}
@@ -447,7 +430,7 @@ func (t publicTheme) validate() error {
 		}
 	}
 	for _, view := range optionalThemeViews {
-		if t.tmpl.Lookup(view+".html") == nil {
+		if t.info.ID == defaultPublicTheme && t.tmpl.Lookup(view) == nil {
 			continue
 		}
 		fixture := data
@@ -465,7 +448,7 @@ func (t publicTheme) validate() error {
 				fixture.Site.Author = "示例作者"
 			}
 		}
-		if err := trial(view, fixture); err != nil {
+		if err := trial(view, fixture); err != nil && !errors.Is(err, errMissingView) {
 			return fmt.Errorf("%s.html: %w", view, err)
 		}
 	}
@@ -542,33 +525,30 @@ func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取博客主题目录")
 		return
 	}
+	found := active == defaultPublicTheme
 	for _, entry := range entries {
 		id := entry.Name()
 		if !entry.IsDir() || id == defaultPublicTheme || !publicThemeID.MatchString(id) {
 			continue
 		}
 		t, err := a.loadPublicTheme(id)
-		if err == nil {
-			err = t.validate()
+		if id == active {
+			found = true
+			if err == nil {
+				effective = id
+			}
 		}
 		if err != nil {
 			t.info.Error = err.Error()
-		} else if id == active {
-			effective = id
+		} else if r.Method == http.MethodGet {
+			if e := a.validateTheme(t); e != nil {
+				t.info.Warning = e.Error()
+			}
 		}
 		list = append(list, t.info)
 	}
-	if active != defaultPublicTheme {
-		found := false
-		for _, info := range list {
-			if info.ID == active {
-				found = true
-				break
-			}
-		}
-		if !found {
-			list = append(list, publicThemeInfo{ID: active, Name: active, Error: "主题目录已移除"})
-		}
+	if !found {
+		list = append(list, publicThemeInfo{ID: active, Name: active, Error: "主题目录已移除"})
 	}
 	previews := a.publicQuery().previewTargets()
 	respond(w, map[string]any{"active": active, "effective": effective, "themes": list, "previews": previews})
@@ -583,7 +563,7 @@ func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := a.loadPublicTheme(input.ID)
 	if err == nil {
-		err = t.validate()
+		err = a.validateTheme(t)
 	}
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -625,55 +605,14 @@ func (a *App) effectivePublicTheme() publicTheme {
 	return a.publicThemeFor(a.publications.PublicTheme())
 }
 
-func (a *App) publicThemeFor(id string) publicTheme {
-	if candidate, err := a.loadPublicTheme(id); err == nil && (id == defaultPublicTheme || candidate.validate() == nil) {
-		return candidate
-	}
-	return builtinPublicTheme
-}
-
 func (a *App) themeForRequest(q *PublicQuery, preview *publicTheme) publicTheme {
 	if preview != nil {
 		return *preview
 	}
-	return a.publicThemeFor(q.blog.PublicTheme)
-}
-
-func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool, q *PublicQuery) {
-	data.View = view
-	// Missing optional layouts use built-in markup but keep the currently
-	// selected theme's menu bindings, never another theme's saved menu.
-	t.bindNavigation(&data, q)
-	t, entry := t.resolveView(view)
-	bound, err := t.withQuery(q)
-	var body []byte
-	if err == nil {
-		body, err = bound.execute(entry, data)
+	if t, err := a.loadPublicTheme(q.blog.PublicTheme); err == nil {
+		return t
 	}
-	if err != nil && !preview && t.info.ID != defaultPublicTheme {
-		// Render the original Markdown, not the partially rendered layout.
-		t, entry = builtinPublicTheme.resolveView(view)
-		if data.Page != nil {
-			page := *data.Page
-			page.Fields = t.pageFields.project(nil)
-			data.Page = &page
-		}
-		body, err = t.execute(entry, data)
-	}
-	if err != nil {
-		if preview {
-			fail(w, 400, fmt.Sprintf("主题预览失败：%v", err))
-		} else {
-			fail(w, 500, "页面渲染失败")
-		}
-		return
-	}
-	body = t.enhance(body, view, preview)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if view == "404" {
-		w.WriteHeader(http.StatusNotFound)
-	}
-	_, _ = w.Write(body)
+	return builtinPublicTheme
 }
 
 func (fields contentFields) summary(article *publication.Article, rendered *markdown.Result) themePost {

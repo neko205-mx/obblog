@@ -111,7 +111,7 @@ func TestThemeResourceManifest(t *testing.T) {
 	}
 	for _, spec := range []string{`{"type":"module","path":"alias.mjs"}`, `{"type":"module","path":"../read.mjs"}`, `{"type":"module","path":"read.css"}`, `{"type":"style","path":"read.css","views":["unknown"]}`, `{"type":"media","path":"read.mjs"}`, `{"type":"module","path":"read.mjs","views":[]}`, `{"type":"module","path":"read.mjs"},{"type":"module","path":"read.mjs"}`, `{"type":"module","path":"missing.mjs"}`} {
 		declare(spec)
-		if _, err := a.loadPublicTheme("resource"); err == nil {
+		if theme, err := a.loadPublicTheme("resource"); err == nil && a.validateTheme(theme) == nil {
 			t.Fatal(spec)
 		}
 	}

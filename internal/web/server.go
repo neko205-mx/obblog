@@ -35,6 +35,7 @@ type App struct {
 	git          *gitsync.Service
 	publications *publication.Store
 	searchIndex  publicSearchIndex
+	themeCache   themeCache
 	updates      *updater.Checker
 	installMu    sync.Mutex
 	installing   bool

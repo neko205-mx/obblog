@@ -115,3 +115,16 @@ func TestSiteImageBoundaries(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestCoverLinks(t *testing.T) {
+	for _, value := range []string{"", "https://example.org:8443/cover.png", "/site-media/" + strings.Repeat("a", 64) + ".png"} {
+		if !validCoverURL(value) {
+			t.Errorf("rejected valid cover: %q", value)
+		}
+	}
+	for _, value := range []string{"/local.png", "https://example.org:99999/cover.png", "https://example.org/%0A.png", "https://example.org/%5C.png", "https://example.org/\xff.png"} {
+		if validCoverURL(value) {
+			t.Errorf("accepted invalid cover: %q", value)
+		}
+	}
+}

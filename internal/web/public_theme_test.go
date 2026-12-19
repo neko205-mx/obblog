@@ -88,8 +88,8 @@ func TestPublicThemeLifecycle(t *testing.T) {
 	if w := editRequest(h, "POST", api, map[string]string{"id": id}); w.Code != 400 {
 		t.Fatal("invalid theme could be activated", w.Code)
 	}
-	if w := publicGet(a, "/"); w.Code != 200 || strings.Contains(w.Body.String(), css) {
-		t.Fatal("invalid theme did not fall back globally")
+	if w := publicGet(a, "/"); w.Code != 200 || !strings.Contains(w.Body.String(), css) {
+		t.Fatal("broken post template affected the home page")
 	}
 	if w := publicGet(a, post.URL); w.Code != 200 || !strings.Contains(w.Body.String(), "Complete article body") {
 		t.Fatal("fallback lost article")

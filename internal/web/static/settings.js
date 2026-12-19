@@ -485,7 +485,7 @@ function renderBlogThemeSelection() {
   $("blog-template-settings").setAttribute("aria-expanded", String(editing));
   $("blog-template-enable").disabled = !usable || pending || themeSettings.dirty || theme.id === themeCatalog.active;
   $("blog-template-enable").textContent = themeSaving ? "启用中…" : "启用主题";
-  alertAt("blog-template-description", [theme?.version, theme?.description].filter(Boolean).join(" · "));
+  alertAt("blog-template-description", [theme?.version, theme?.description, theme?.warning].filter(Boolean).join(" · "));
   $("blog-template-more").hidden = !usable || pending || editing;
   updatePreviewPath();
   const paths = themePaths();

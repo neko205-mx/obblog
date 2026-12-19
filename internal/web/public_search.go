@@ -94,23 +94,31 @@ func (a *App) publicSearch(w http.ResponseWriter, r *http.Request) {
 	respond(w, result)
 }
 
+func (a *App) searchKey() searchIndexKey {
+	if a.publications == nil {
+		return searchIndexKey{}
+	}
+	generation, id, templates := a.publications.SearchState()
+	key := searchIndexKey{generation: generation, theme: id}
+	if templates != [publication.PageLimit]string{} {
+		theme := a.publicThemeFor(id)
+		key.theme = theme.info.ID
+		for i, template := range templates {
+			if item, ok := theme.pageTemplate(template); ok {
+				key.formats[i] = item.Format
+			}
+		}
+	}
+	return key
+}
+
 func (a *App) searchDocuments(ctx context.Context) ([]searchDocument, error) {
 	idx := &a.searchIndex
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		q := a.publicQuery()
-		key := searchIndexKey{generation: q.generation, theme: q.blog.PublicTheme}
-		if len(q.blog.Pages) > 0 {
-			theme := a.publicThemeFor(q.blog.PublicTheme)
-			key.theme = theme.info.ID
-			for i, page := range q.blog.Pages {
-				if item, ok := theme.pageTemplate(page.Template); ok {
-					key.formats[i] = item.Format
-				}
-			}
-		}
+		key := a.searchKey()
 		idx.mu.Lock()
 		if idx.key == key && (idx.docs != nil || idx.err != nil) {
 			docs, err := idx.docs, idx.err
@@ -131,16 +139,26 @@ func (a *App) searchDocuments(ctx context.Context) ([]searchDocument, error) {
 		idx.building = make(chan struct{})
 		idx.mu.Unlock()
 
-		docs, err := buildSearchDocuments(ctx, q, key)
+		// Don't combine a new snapshot with an older page format list, or
+		// serve an index invalidated by a withdrawal while it was building.
+		q := a.publicQuery()
+		var docs []searchDocument
+		var err error
+		current := q.generation == key.generation
+		if current {
+			docs, err = buildSearchDocuments(ctx, q, key)
+			current = a.searchKey() == key
+		}
 		idx.mu.Lock()
-		// Cache a deterministic limit failure, never a partial index. A slow
-		// request with an older snapshot must not replace a newer generation.
-		if key.generation >= idx.key.generation && (err == nil || errors.Is(err, errSearchLimit)) {
+		if current && (err == nil || errors.Is(err, errSearchLimit)) {
 			idx.key, idx.docs, idx.err = key, docs, err
 		}
 		close(idx.building)
 		idx.building = nil
 		idx.mu.Unlock()
+		if !current {
+			continue
+		}
 		return docs, err
 	}
 }

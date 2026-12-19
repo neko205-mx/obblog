@@ -120,27 +120,31 @@ func TestMenusRejectInvalidChanges(t *testing.T) {
 	for _, target := range []string{"", "http://site.test/", "javascript:bad", "//example.org/", "https://", "https://x:y@example.test/", "https://example.org:0/", "https://evil.org:65536/", `https://example.org\test`, "https://example.org/%0dtest", "https://ex ample.org"} {
 		reject([]Menu{{ID: "main", Name: "Main", Items: []MenuItem{{Title: "Link", Type: "external", Target: target}}}}, empty)
 	}
-	for _, item := range []MenuItem{{Type: "home"}, {Type: "other", Title: "Bad"}, {Type: "page", Title: "Page", Target: "missing"}, {Type: "post", Title: "Post", Target: strings.Repeat("a", 32)}, {Type: "tag", Title: "Label", Target: "missing"}, {Type: "category", Title: "Label", Target: "missing"}, {Type: "archive", Title: "Label", Target: "/admin/"}} {
+	for _, item := range []MenuItem{
+		{Type: "home"}, {Type: "other", Title: "Bad"}, {Type: "page", Title: "Page", Target: "bad/slug"},
+		{Type: "post", Title: "Post", Target: "not-an-id"}, {Type: "tag", Title: "Label", Target: ""},
+		{Type: "category", Title: "Label", Target: " bad"}, {Type: "archive", Title: "Label", Target: "/admin/"},
+	} {
 		reject([]Menu{{ID: "main", Name: "Main", Items: []MenuItem{item}}}, empty)
 	}
-	many := make([]Menu, 17)
+	many := make([]Menu, MenuLimit+1)
 	for i := range many {
 		many[i] = valid
 		many[i].ID = fmt.Sprintf("nav-%d", i)
 	}
 	reject(many, empty)
-	for range 4 {
+	for range MenuDepthLimit + 1 {
 		valid.Items = []MenuItem{{Title: "Item", Type: "home", Children: valid.Items}}
 	}
 	reject([]Menu{valid}, empty)
 	valid.Items = []MenuItem{{Title: "Root", Type: "home"}}
-	for range 64 {
+	for range MenuItemLimit {
 		valid.Items[0].Children = append(valid.Items[0].Children, MenuItem{Type: "archive", Title: "Child"})
 	}
 	reject([]Menu{valid}, empty)
-	valid.Items[0].Children = valid.Items[0].Children[:63]
+	valid.Items[0].Children = valid.Items[0].Children[:MenuItemLimit-1]
 	if err := s.SetMenus("default", locations, revision, []Menu{valid}, empty); err != nil {
-		t.Fatal("a failed validation changed the revision or the 64-item boundary is wrong", err)
+		t.Fatal("a failed validation changed the revision or the item boundary is wrong", err)
 	}
 }
 

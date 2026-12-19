@@ -4,7 +4,7 @@
   </div></details>{{else}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
 {{end}}{{end}}
 {{define "header"}}
-<header class="site-header"><a class="site-mark" href="/" aria-label="{{.Site.Title}}首页">{{with .Options.logo}}<img class="site-logo" src="{{.}}" alt="">{{end}}{{.Site.Title}}<span class="mark-dot"></span></a><nav aria-label="站点导航">{{if index .Menus "primary"}}{{template "menu-items" .Menus.primary}}{{else if not .PrimaryBound}}{{range .Site.Navigation}}<a href="{{.URL}}">{{.Title}}</a>{{end}}{{end}}{{if not .PrimaryBound}}<a href="/">文章</a><a href="/archives"{{if .Archive}} aria-current="page"{{end}}>归档</a><a href="/admin/">后台</a>{{end}}</nav></header>
+<header class="site-header"><a class="site-mark" href="/" aria-label="{{.Site.Title}}首页">{{with .Options.logo}}<img class="site-logo" src="{{.}}" alt="">{{end}}{{.Site.Title}}<span class="mark-dot"></span></a><nav aria-label="站点导航">{{template "menu-items" .Menus.primary}}{{if not .PrimaryBound}}<a href="/">文章</a><a href="/archives"{{if .Archive}} aria-current="page"{{end}}>归档</a><a href="/admin/">后台</a>{{end}}</nav></header>
 {{end}}
 {{define "footer"}}<footer class="site-footer"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a>{{with index .Menus "footer"}}<nav aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}<a href="#top">回到顶部 ↑</a></footer>{{end}}
 {{define "pagination"}}

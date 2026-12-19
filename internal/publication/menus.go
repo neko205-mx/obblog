@@ -8,19 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	MenuLimit      = 16
-	MenuItemLimit  = 64
-	MenuDepthLimit = 3
+	MenuLimit      = 32
+	MenuItemLimit  = 128
+	MenuDepthLimit = 5
 )
 
 var (
@@ -51,9 +49,6 @@ func ValidMenuLabel(label string) bool {
 
 func validMenuTarget(item MenuItem) bool {
 	s := item.Target
-	if !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
-		return false
-	}
 	switch item.Type {
 	case "home", "archive":
 		return s == ""
@@ -62,20 +57,9 @@ func validMenuTarget(item MenuItem) bool {
 	case "page":
 		return validPageSlug(s)
 	case "category", "tag":
-		return s != "" && len(s) <= 256 && s == strings.TrimSpace(s)
+		return s != "" && len(s) <= 256 && s == strings.TrimSpace(s) && utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
 	case "external":
-		if len(s) > 2048 || strings.Contains(s, `\`) || strings.ContainsFunc(s, unicode.IsSpace) {
-			return false
-		}
-		u, err := url.Parse(s)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") || strings.Contains(u.Path, `\`) || strings.ContainsFunc(u.Path, unicode.IsControl) {
-			return false
-		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			return err == nil && n > 0 && n <= 65535
-		}
-		return true
+		return ValidLink(s, false)
 	}
 	return false
 }
@@ -197,38 +181,6 @@ func (visible VisibleMenuTargets) Has(item MenuItem) bool {
 	return visible[item.Type][strings.ToLower(item.Target)]
 }
 
-// Author edits to titles and ordering should not force deletion of a withdrawn
-// link. A new reference, however, must name a currently visible target.
-func (visible VisibleMenuTargets) validateChanges(previous, next []Menu) error {
-	type key struct{ menu, kind, target string }
-	missing := map[key]int{}
-	var visit func(string, []MenuItem, int) error
-	visit = func(menu string, items []MenuItem, delta int) error {
-		for _, item := range items {
-			if !visible.Has(item) {
-				k := key{menu, item.Type, item.Target}
-				missing[k] += delta
-				if missing[k] < 0 {
-					return fmt.Errorf("%w：目标不存在或未上线", ErrInvalidMenu)
-				}
-			}
-			if err := visit(menu, item.Children, delta); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for _, menu := range previous {
-		_ = visit(menu.ID, menu.Items, 1)
-	}
-	for _, menu := range next {
-		if err := visit(menu.ID, menu.Items, -1); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Revision covers the site even for the first save, the configured theme and
 // the effective one (possibly a fallback), plus its current location IDs.
 func (s *Store) MenuRevision(blog *Blog, theme string, locations []string) string {
@@ -257,10 +209,6 @@ func (s *Store) SetMenus(theme string, locations []string, revision string, menu
 		if !ValidMenuID(key) || !slices.Contains(locations, key) || !ids[id] {
 			return fmt.Errorf("%w：位置未声明或菜单不存在", ErrInvalidMenu)
 		}
-	}
-	visible := NewMenuTargets(s.blog.Pages, Published(s.articles))
-	if err := visible.validateChanges(s.blog.Menus, menus); err != nil {
-		return err
 	}
 	next := *s.blog
 	next.Menus = cloneMenus(menus)

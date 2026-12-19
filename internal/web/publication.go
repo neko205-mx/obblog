@@ -92,7 +92,7 @@ func (a *App) saveBlogSettings(w http.ResponseWriter, r *http.Request) {
 
 // Allow JSON to escape every byte of the maximum decoded Markdown source as
 // a six-byte Unicode escape, plus space for page metadata and revision.
-const maxPageRequest = 6*publication.MaxPageSource + 8<<10
+const maxPageRequest = 6*publication.MaxPageSource + 256<<10
 
 func decodeSettingsJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64, invalid string) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -120,15 +120,19 @@ func decodeSettingsJSON(w http.ResponseWriter, r *http.Request, dst any, limit i
 }
 
 type pageDetail struct {
+	FieldTheme string         `json:"fieldTheme"`
+	Fields     map[string]any `json:"fields"`
 	publication.PageSummary
 	Source string `json:"source"`
 }
 
 type pageRequest struct {
-	Slug     string  `json:"slug"`
-	Title    string  `json:"title"`
-	Source   *string `json:"source"`
-	Template string  `json:"template,omitempty"`
+	FieldTheme string         `json:"fieldTheme,omitempty"`
+	Fields     map[string]any `json:"fields,omitempty"`
+	Slug       string         `json:"slug"`
+	Title      string         `json:"title"`
+	Source     *string        `json:"source"`
+	Template   string         `json:"template,omitempty"`
 }
 
 func (in pageRequest) input(w http.ResponseWriter) (publication.PageInput, bool) {
@@ -144,7 +148,7 @@ func (in pageRequest) input(w http.ResponseWriter) (publication.PageInput, bool)
 		fail(w, http.StatusBadRequest, "独立页面模板标识无效")
 		return publication.PageInput{}, false
 	}
-	return publication.PageInput{Slug: in.Slug, Title: in.Title, Source: *in.Source, Template: in.Template}, true
+	return publication.PageInput{FieldTheme: in.FieldTheme, Fields: in.Fields, Slug: in.Slug, Title: in.Title, Source: *in.Source, Template: in.Template}, true
 }
 
 func (a *App) listStandalonePages(w http.ResponseWriter, r *http.Request) {
@@ -157,12 +161,15 @@ func (a *App) listStandalonePages(w http.ResponseWriter, r *http.Request) {
 	for _, path := range paths {
 		notes = append(notes, linkableNote{Path: path})
 	}
+	theme := a.effectivePublicTheme()
 	respond(w, struct {
+		FieldTheme    string                    `json:"fieldTheme"`
+		PageFields    contentFields             `json:"pageFields"`
 		Pages         []publication.PageSummary `json:"pages"`
 		Limit         int                       `json:"limit"`
 		LinkableNotes []linkableNote            `json:"linkableNotes"`
 		Templates     []pageTemplate            `json:"templates"`
-	}{pages, publication.PageLimit, notes, a.effectivePublicTheme().pageTemplateCatalog()})
+	}{theme.info.ID, theme.pageFields, pages, publication.PageLimit, notes, theme.pageTemplateCatalog()})
 }
 
 func (a *App) getStandalonePage(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +178,7 @@ func (a *App) getStandalonePage(w http.ResponseWriter, r *http.Request) {
 		standaloneError(w, fs.ErrNotExist)
 		return
 	}
-	respond(w, pageDetail{page.Summary(), page.Source})
+	respond(w, a.effectivePublicTheme().pageDetail(*page))
 }
 
 func (a *App) createStandalonePage(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +190,11 @@ func (a *App) createStandalonePage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.acceptsPageTemplate(input.Template) {
+	theme := a.effectivePublicTheme()
+	if !a.pageFieldsInput(w, theme, &input) {
+		return
+	}
+	if !theme.acceptsPageTemplate(input.Template) {
 		fail(w, http.StatusBadRequest, "当前主题不提供该页面模板")
 		return
 	}
@@ -195,7 +206,7 @@ func (a *App) createStandalonePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Location", "/admin/api/pages/"+page.Slug)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
-	respond(w, pageDetail{page.Summary(), page.Source})
+	respond(w, theme.pageDetail(page))
 }
 
 func (a *App) updateStandalonePage(w http.ResponseWriter, r *http.Request) {
@@ -210,8 +221,12 @@ func (a *App) updateStandalonePage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	theme := a.effectivePublicTheme()
+	if !a.pageFieldsInput(w, theme, &input) {
+		return
+	}
 	// Preserve older pages even if their template was disabled or removed.
-	if previous := a.publications.Page(r.PathValue("slug")); previous != nil && previous.Template != input.Template && !a.acceptsPageTemplate(input.Template) {
+	if previous := a.publications.Page(r.PathValue("slug")); previous != nil && previous.Template != input.Template && !theme.acceptsPageTemplate(input.Template) {
 		fail(w, http.StatusBadRequest, "当前主题不提供该页面模板")
 		return
 	}
@@ -220,7 +235,7 @@ func (a *App) updateStandalonePage(w http.ResponseWriter, r *http.Request) {
 		standaloneError(w, err)
 		return
 	}
-	respond(w, pageDetail{page.Summary(), page.Source})
+	respond(w, theme.pageDetail(page))
 }
 
 func (a *App) deleteStandalonePage(w http.ResponseWriter, r *http.Request) {
@@ -271,9 +286,9 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := a.publicQuery()
-	theme := builtinPublicTheme
-	if input.Template != "" && input.Template != friendsTemplateID {
-		theme = a.publicThemeFor(q.blog.PublicTheme)
+	theme := a.publicThemeFor(q.blog.PublicTheme)
+	if !a.pageFieldsInput(w, theme, &input) {
+		return
 	}
 	item, found := theme.pageTemplate(input.Template)
 	articles := q.articles
@@ -291,11 +306,11 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 		preview.Warning = "当前主题不提供这个模板，已使用普通 Markdown 预览。"
 	} else if item.fragment != "" {
 		// Metadata is still allowed to be incomplete while editing a draft.
-		page := publication.BlogPage{Title: input.Title, Slug: input.Slug, Template: input.Template}
+		page := publication.BlogPage{Title: input.Title, Slug: input.Slug, Template: input.Template, ThemeFields: map[string]map[string]any{theme.info.ID: input.Fields}}
 		bound, err := theme.withQuery(q)
 		var fragment template.HTML
 		if err == nil {
-			fragment, err = bound.executePageFragment(item, pageThemeData(q.blog, page, rendered))
+			fragment, err = bound.executePageFragment(item, theme.pageThemeData(q.blog, page, rendered))
 		}
 		if err == nil {
 			preview.SandboxHTML = themeFragmentPreview(item, fragment)
@@ -373,6 +388,9 @@ func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
 	}
 	article, err := a.publications.Set(a.vault, input.Path, *input.Enabled, input.PublishedAt, head, input.Revision)
 	if err != nil {
+		if failPublicMetadata(w, err) {
+			return
+		}
 		if errors.Is(err, vault.ErrConflict) {
 			fail(w, 409, "笔记已变化，请重新读取后发布")
 			return
@@ -406,6 +424,9 @@ func (a *App) refreshPublications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.updatePublications(r.Context(), head, nil); err != nil {
+		if failPublicMetadata(w, err) {
+			return
+		}
 		log.Printf("refresh publications: %v", err)
 		fail(w, 500, "公开副本更新失败，请检查磁盘空间与目录权限")
 		return
@@ -446,6 +467,7 @@ func (a *App) publicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+archivePath, a.publicArchive)
 	a.publicAPIRoutes(mux)
 	mux.HandleFunc("GET /pages/{slug}", a.publicStandalone)
+	mux.HandleFunc("GET /site-media/{blob}", a.publicSiteMedia)
 	mux.HandleFunc("GET /media/{id}/{blob}", a.publicAsset)
 	mux.HandleFunc("GET /blog.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "blog.css") })
 	mux.HandleFunc("GET /archive.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "archive.css") })
@@ -480,6 +502,8 @@ func (a *App) publicPost(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) renderPublicPost(w http.ResponseWriter, id string, preview *publicTheme) {
 	q := a.publicQuery()
+	theme := a.themeForRequest(q, preview)
+	q.postFields = theme.postFields
 	data, err := q.postData(id)
 	if errors.Is(err, fs.ErrNotExist) {
 		http.Error(w, "404 page not found", 404)
@@ -489,7 +513,7 @@ func (a *App) renderPublicPost(w http.ResponseWriter, id string, preview *public
 		fail(w, 500, "文章渲染失败")
 		return
 	}
-	writeThemedPage(w, "post", data, a.themeForRequest(q, preview), preview != nil, q)
+	writeThemedPage(w, "post", data, theme, preview != nil, q)
 }
 
 func (q *PublicQuery) postData(id string) (themeData, error) {
@@ -510,7 +534,7 @@ func (q *PublicQuery) postData(id string) (themeData, error) {
 		}
 	}
 	data := newThemeData(q.blog)
-	post := postThemeSummary(article, rendered)
+	post := q.postFields.summary(article, rendered)
 	post.TitleID = titleID
 	data.Post, data.Content, data.Headings = &post, template.HTML(body), rendered.Headings
 	q.excerpts[id] = post.Excerpt
@@ -640,7 +664,7 @@ func (q *PublicQuery) pageData(slug string, theme publicTheme) (themeData, error
 		if err != nil {
 			return themeData{}, err
 		}
-		return pageThemeData(q.blog, *page, rendered), nil
+		return theme.pageThemeData(q.blog, *page, rendered), nil
 	}
 	return themeData{}, fs.ErrNotExist
 }

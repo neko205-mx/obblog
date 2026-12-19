@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"obblog/internal/markdown"
 	"obblog/internal/publication"
 )
 
@@ -27,6 +28,8 @@ const (
 // A comparable, normalized key for both HTTP and template queries. ID lists
 // use comma-separated public IDs. Neither input accepts a vault path.
 type postQuery struct {
+	Format   string `json:"format,omitempty"`
+	HasCover string `json:"hasCover,omitempty"`
 	Query    string `json:"q"`
 	Tag      string `json:"tag"`
 	Category string `json:"category"`
@@ -40,6 +43,7 @@ type postQuery struct {
 	Limit    int    `json:"-"`
 	related  string
 	random   bool
+	recent   bool
 }
 
 var publicPostID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -97,6 +101,16 @@ func postQueryFromValues(values url.Values, allowed ...string) (postQuery, error
 			} else {
 				f.Exclude = v
 			}
+		case "format":
+			if !markdown.ValidPostFormat(v) {
+				return f, bad
+			}
+			f.Format = v
+		case "hasCover":
+			if v != "true" && v != "false" {
+				return f, bad
+			}
+			f.HasCover = v
 		case "orderBy":
 			if v != "published" && v != "updated" && v != "title" {
 				return f, bad
@@ -131,7 +145,7 @@ func postQueryFromValues(values url.Values, allowed ...string) (postQuery, error
 
 func (f postQuery) params() url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"q": f.Query, "tag": f.Tag, "category": f.Category, "include": f.Include, "exclude": f.Exclude} {
+	for k, x := range map[string]string{"format": f.Format, "hasCover": f.HasCover, "q": f.Query, "tag": f.Tag, "category": f.Category, "include": f.Include, "exclude": f.Exclude} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -195,6 +209,7 @@ type postResult struct {
 // PublicQuery is scoped to one render, including partials. Never put this
 // object (which holds source records) into a template's data or a JSON result.
 type PublicQuery struct {
+	postFields         contentFields
 	articles           map[string]*publication.Article
 	blog               *publication.Blog
 	generation         uint64
@@ -233,7 +248,7 @@ func (q *PublicQuery) adjacent(id string) (previous, next *themePost) {
 		if i < 0 || i >= len(q.posts) {
 			return nil
 		}
-		p := postThemeSummary(q.posts[i], nil)
+		p := q.postFields.summary(q.posts[i], nil)
 		return &p
 	}
 	return at(i + 1), at(i - 1)
@@ -265,6 +280,12 @@ func (q *PublicQuery) matching(f postQuery) []*publication.Article {
 	}
 	matches := make([]*publication.Article, 0, len(q.posts))
 	for _, p := range q.posts {
+		if f.Format != "" && f.Format != p.Format && !(f.Format == "standard" && p.Format == "") {
+			continue
+		}
+		if f.HasCover != "" && (f.HasCover == "true") != (p.PublicCoverURL() != "") {
+			continue
+		}
 		if f.Include != "" && !include[p.ID] || exclude[p.ID] || f.related == p.ID {
 			continue
 		}
@@ -307,6 +328,19 @@ func (q *PublicQuery) matching(f postQuery) []*publication.Article {
 			return c
 		})
 	}
+	// Pinned posts lead the default feed, but never change chronological
+	// neighbors, random picks, or the order of related posts.
+	if !f.random && !f.recent && f.related == "" && f.OrderBy == "published" && f.Order == "desc" {
+		slices.SortStableFunc(matches, func(a, b *publication.Article) int {
+			if a.Sticky == b.Sticky {
+				return 0
+			}
+			if a.Sticky {
+				return -1
+			}
+			return 1
+		})
+	}
 	return matches
 }
 
@@ -328,7 +362,7 @@ func (q *PublicQuery) list(f postQuery, remaining int) (postResult, error) {
 	result := postResult{Items: make([]themePost, 0, len(page)), pagination: f.pagination("/", len(matches))}
 	for _, p := range page {
 		excerpt, ok := q.excerpts[p.ID]
-		if !ok {
+		if !ok && p.Summary == "" {
 			rendered, err := publication.Render(p, q.articles)
 			if err != nil {
 				return postResult{}, errors.New("无法渲染公开摘要")
@@ -336,8 +370,10 @@ func (q *PublicQuery) list(f postQuery, remaining int) (postResult, error) {
 			excerpt = rendered.Excerpt
 			q.excerpts[p.ID] = excerpt
 		}
-		item := postThemeSummary(p, nil)
-		item.Excerpt = excerpt
+		item := q.postFields.summary(p, nil)
+		if item.Excerpt == "" {
+			item.Excerpt = excerpt
+		}
 		result.Items = append(result.Items, item)
 	}
 	q.cache[f] = result
@@ -391,7 +427,7 @@ func queryFunctions(q *PublicQuery) template.FuncMap {
 		if !ok {
 			return nil, errors.New("查询数量必须是 1–100 之间的整数")
 		}
-		f := postQuery{Page: 1, Limit: limit, OrderBy: "published", Order: "desc", random: random, related: related}
+		f := postQuery{Page: 1, Limit: limit, OrderBy: "published", Order: "desc", random: random, related: related, recent: !random && related == ""}
 		r, err := q.templateList(f)
 		return r.Items, err
 	}
@@ -401,10 +437,15 @@ func queryFunctions(q *PublicQuery) template.FuncMap {
 			values := url.Values{}
 			for k, v := range args {
 				switch v.(type) {
+				case bool:
+					if k != "hasCover" {
+						return postResult{}, errors.New("只有 hasCover 接受布尔值")
+					}
+					values.Set(k, fmt.Sprint(v))
 				case string, int, float64:
 					values.Set(k, fmt.Sprint(v))
 				default:
-					return postResult{}, errors.New("查询参数只接受字符串和数字")
+					return postResult{}, errors.New("查询参数只接受字符串、布尔值和数字")
 				}
 			}
 			f, err := postQueryFromValues(values)

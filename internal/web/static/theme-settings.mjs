@@ -1,3 +1,5 @@
+import { isSiteImage, openSiteMedia } from "./site-media.mjs";
+
 const encoder = new TextEncoder();
 const previewLabels = { home: "首页", post: "文章", page: "独立页", archive: "归档" };
 
@@ -10,14 +12,70 @@ function fieldValues(fields, source) {
   }));
 }
 
-function fieldError(type, value) {
+function fieldError(type, value, allowThemeAsset) {
   const limit = { text: 1024, textarea: 16384, url: 2048, image: 2048 }[type];
   if (limit && encoder.encode(value).length > limit) return `最多可填写 ${limit} 字节。`;
   if (!value || (type !== "url" && type !== "image")) return "";
   if (/^https:\/\//i.test(value) && URL.canParse(value)) return "";
   if (type === "url") return /^\/(?!\/)/.test(value) && !value.includes("\\") ? "" : "请输入 HTTPS 地址或以单个 / 开头的站内路径。";
+  if (isSiteImage(value)) return "";
+  if (!allowThemeAsset) return "请选择站点图片或输入 HTTPS 图片地址。";
   return /^[\w-][\w./-]*\.(?:png|jpe?g|gif|webp|avif|ico)$/i.test(value) && !value.split("/").some(part => !part || part.startsWith("."))
     ? "" : "请输入 HTTPS 地址或相对于主题 assets 目录的位图路径。";
+}
+
+export function contentInput(field, values, el, changed, allowThemeAsset = false) {
+  const { type, label, id, description } = field;
+  const row = el(type === "image" ? "div" : "label", "theme-setting");
+  const input = el(type === "select" || type === "textarea" ? type : "input");
+  if (type === "select") {
+    for (const choice of field.choices) {
+      const option = el("option", "", choice.label);
+      option.value = choice.value;
+      input.append(option);
+    }
+  } else if (type === "textarea") {
+    input.rows = 3;
+  } else if (type === "boolean") {
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+  } else if (type === "number") {
+    input.type = "number";
+    input.step = "any";
+    input.required = true;
+    if (field.min != null) input.min = field.min;
+    if (field.max != null) input.max = field.max;
+  } else if (type === "color") {
+    input.type = "color";
+  } else {
+    input.type = "text";
+    if (type === "url" || type === "image") {
+      input.inputMode = "url";
+      input.spellcheck = false;
+      input.placeholder = type === "url" ? "https:// 或 / 开头的站内路径" : allowThemeAsset ? "https:// 或主题 assets 下的文件名" : "https:// 或选择站点图片";
+    }
+  }
+  if (type === "boolean") input.checked = values[id];
+  else input.value = values[id] ?? "";
+  const caption = el("span", "theme-setting-label", label);
+  if (description) caption.append(el("small", "", description));
+  if (type === "image") {
+    input.setAttribute("aria-label", label);
+    const controls = el("div", "media-input");
+    const choose = el("button", "", "选择站点图片");
+    choose.type = "button";
+    choose.onclick = () => openSiteMedia(input);
+    controls.append(input, choose);
+    row.append(caption, controls);
+  } else row.append(caption, input);
+  function update() {
+    values[id] = type === "boolean" ? input.checked : type === "number" ? (input.value === "" ? null : Number(input.value)) : input.value;
+    input.setCustomValidity(fieldError(type, input.value, allowThemeAsset));
+    changed();
+  }
+  if (type === "boolean" || type === "select") input.onchange = update;
+  else input.oninput = update;
+  return row;
 }
 
 export function initThemeSettings({ $, el, request, onChange }) {
@@ -67,51 +125,7 @@ export function initThemeSettings({ $, el, request, onChange }) {
     sync();
   }
 
-  function inputFor(field, values) {
-    const { type, label, id, description } = field;
-    const row = el("label", "theme-setting");
-    const input = el(type === "select" || type === "textarea" ? type : "input");
-    if (type === "select") {
-      for (const choice of field.choices) {
-        const option = el("option", "", choice.label);
-        option.value = choice.value;
-        input.append(option);
-      }
-    } else if (type === "textarea") {
-      input.rows = 3;
-    } else if (type === "boolean") {
-      input.type = "checkbox";
-      input.setAttribute("role", "switch");
-    } else if (type === "number") {
-      input.type = "number";
-      input.step = "any";
-      input.required = true;
-      if (field.min != null) input.min = field.min;
-      if (field.max != null) input.max = field.max;
-    } else if (type === "color") {
-      input.type = "color";
-    } else {
-      input.type = "text";
-      if (type === "url" || type === "image") {
-        input.inputMode = "url";
-        input.spellcheck = false;
-        input.placeholder = type === "url" ? "https:// 或 / 开头的站内路径" : "https:// 或主题 assets 下的文件名";
-      }
-    }
-    if (type === "boolean") input.checked = values[id];
-    else input.value = values[id] ?? "";
-    const caption = el("span", "theme-setting-label", label);
-    if (description) caption.append(el("small", "", description));
-    row.append(caption, input);
-    function update() {
-      values[id] = type === "boolean" ? input.checked : type === "number" ? (input.value === "" ? null : Number(input.value)) : input.value;
-      input.setCustomValidity(fieldError(type, input.value));
-      changed();
-    }
-    if (type === "boolean" || type === "select") input.onchange = update;
-    else input.oninput = update;
-    return row;
-  }
+  const inputFor = (field, values) => contentInput(field, values, el, changed, true);
 
   function repeater(field, items) {
     const box = el("fieldset", "theme-repeater");

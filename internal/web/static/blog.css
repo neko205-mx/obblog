@@ -13,6 +13,10 @@ a:hover { color: var(--accent-ui); }
 .site-header { display: flex; justify-content: space-between; align-items: center; height: 112px; border-bottom: 1px solid var(--rule); }
 .site-mark { display: flex; align-items: center; gap: 8px; text-decoration: none; font: 26px Georgia, serif; letter-spacing: -1px; }
 .mark-dot { width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
+.site-logo { width: 1.5em; height: 1.5em; object-fit: contain; }
+.article-cover { display: block; width: 100%; max-height: 26rem; object-fit: cover; border-radius: 6px; margin: 0 0 1.5rem; }
+.article-row .article-cover { max-height: 15rem; margin-bottom: 1rem; }
+.pinned { font: 600 .8rem/1 var(--sans); color: var(--accent-ui); vertical-align: middle; }
 .site-header nav { display: flex; gap: 32px; font-size: 13px; }
 .site-header nav a { text-decoration: none; }
 .site-header nav a:last-child { color: var(--muted); }

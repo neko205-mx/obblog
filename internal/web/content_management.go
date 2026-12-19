@@ -85,6 +85,9 @@ func (a *App) changePublicationDate(w http.ResponseWriter, r *http.Request) {
 }
 
 func publicationManagementError(w http.ResponseWriter, err error) {
+	if failPublicMetadata(w, err) {
+		return
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		fail(w, 404, "文章记录或源笔记不存在")
 		return

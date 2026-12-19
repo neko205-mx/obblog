@@ -44,7 +44,7 @@
       </div>
       <p id="appearance-error" class="settings-error" role="alert" hidden></p>
       <section class="settings-section" aria-labelledby="blog-template-title">
-        <div class="section-heading"><h3 id="blog-template-title">博客主题</h3></div>
+        <div class="section-heading"><h3 id="blog-template-title">博客主题</h3><button id="site-media-open" type="button">站点图片</button></div>
         <p id="blog-template-status" role="status">读取中…</p>
         <label for="blog-template-select">主题</label>
         <select id="blog-template-select" aria-describedby="blog-template-description" disabled></select>
@@ -121,6 +121,7 @@
           <div><label for="page-title">页面标题</label><input id="page-title" maxlength="120" autocomplete="off" required></div>
           <div><label for="editor-path">短地址</label><div class="page-path"><code>/pages/</code><input id="editor-path" maxlength="64" autocomplete="off" spellcheck="false" required></div></div>
         </div>
+        <fieldset id="page-fields" class="theme-group" hidden></fieldset>
         <div class="page-editor-meta"><span id="editor-status" role="status"></span><span id="page-template-marker" class="page-template-marker" hidden></span><span id="editor-character-count"></span><span>Ctrl / ⌘ S 保存</span></div>
         <div id="editor-conflict" class="settings-error" hidden><p>版本冲突</p><div class="page-editor-actions"><button type="button" id="copy-draft">复制草稿</button><button type="button" id="show-server-note">查看服务器版本</button></div><pre id="server-version" aria-label="服务器当前版本，只读" hidden></pre></div>
         <div class="page-editor-columns">
@@ -324,5 +325,13 @@
     </section>
   </main>
 
+  <dialog id="site-media" aria-labelledby="media-title">
+    <form method="dialog" class="section-heading"><h3 id="media-title">站点公开图片</h3><button>关闭</button></form>
+    <p class="field-note">上传后立即公开，独立于知识库和主题。仅支持 PNG、JPEG、GIF、WebP、AVIF，最大 20 MiB。文章封面可复制地址填写到 publicFields.cover。</p>
+    <div class="media-input"><input type="file" id="media-file" aria-label="选择本地图片" accept="image/png,image/jpeg,image/gif,image/webp,image/avif"><button type="button" id="media-upload">上传并公开</button></div>
+    <p id="media-status" role="status"></p>
+    <input id="media-selected" aria-label="站点图片公开地址" readonly hidden>
+    <div id="media-grid"></div>
+  </dialog>
 </body>
 </html>

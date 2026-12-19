@@ -32,6 +32,8 @@
       <article class="journal-row">
         <time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>
         <div>
+          {{with .CoverURL}}<img class="feed-cover" src="{{.}}" alt="" loading="lazy">{{end}}
+          {{if .Sticky}}<small>置顶</small> {{end}}{{with .Fields.series}}<small>{{.}}</small>{{end}}
           <h2><a href="{{.URL}}">{{.Title}}</a></h2>
           {{if $.Options.showExcerpts}}{{with .Excerpt}}<p>{{.}}</p>{{end}}{{end}}
         </div>

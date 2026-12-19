@@ -114,6 +114,13 @@ func (a *App) applyThemeDraft(w http.ResponseWriter, r *http.Request, t *publicT
 	}
 	t.values, t.options, err = t.schema.resolve(root, t.info.ID, input.Values)
 	if err == nil {
+		for _, group := range t.schema.Groups {
+			if err = a.checkMedia(group.Fields, t.values); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil {
 		err = t.validate()
 	}
 	if err != nil {

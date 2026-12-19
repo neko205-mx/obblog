@@ -50,7 +50,7 @@ cp -R examples/themes/plain-journal data/themes/
 
 ## 文章查询与分页
 
-文章条目提供 `ID`、`Title`、`URL`、`Excerpt`、`DateShort`、`PublishedAt`、`UpdatedAt`、`ShowUpdated`、`Words`、`Tags`、`Categories`。分类和标签条目有 `Name`、`URL`。不要把 `ID` 当作笔记路径。相邻文章按全站发布时间排列，不受访问列表时的筛选影响，只提供元数据，不生成摘要。
+文章条目提供 `ID`、`Title`、`URL`、`Excerpt`、`DateShort`、`PublishedAt`、`UpdatedAt`、`ShowUpdated`、`Words`、`Tags`、`Categories`。分类和标签条目有 `Name`、`URL`。不要把 `ID` 当作笔记路径。相邻文章按全站发布时间排列，不受访问列表时的筛选影响，保留手写摘要，不自动生成摘要。
 
 首页和归档用 `.Posts` 遍历当前页，用 `.Pagination.Total` 显示符合条件的总篇数。`.Archive.Years` 只对当页结果分组，`.Archive.Stats` 则是全站统计。用普通链接翻页，无需 JavaScript：
 
@@ -88,6 +88,36 @@ cp -R examples/themes/plain-journal data/themes/
 数量可以是 1–100 的整数字面量或值为整数的数字设置（如 `recentPosts .Options.count`）。每次渲染最多调用 32 次，累计返回最多 500 条，未命中的查询累计扫描最多 200,000 篇。重复查询复用结果，但仍计调用次数和返回条数。片段和外层模板共用预算，超限会在预览中报错，公开页按主题失败规则回退。
 
 文章页可用 `{{with .PreviousPost}}<a href="{{.URL}}">{{.Title}}</a>{{end}}` 输出更早一篇，`.NextPost` 对应更晚一篇。没有相邻文章时 `with` 块不输出内容。
+
+## 内容字段
+
+在 `theme.json` 根对象中声明可选的 `postFields` 和 `pageFields`。每个数组最多 32 项，沿用下方设置字段的 `id`、`label`、`type`、`default` 与校验规则，但不支持 `repeater`。`image` 内容字段只接受空值、无凭据 HTTPS 图片或站点图片；主题包自带图片用 `asset` 或主题设置。`postFields` 不能占用 `cover`、`summary`、`sticky`、`format`。
+
+```json
+{
+  "name": "Travel",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "postFields": [{"id":"series", "label":"系列名称", "type":"text", "default":""}],
+  "pageFields": [
+    {"id":"subtitle", "label":"副标题", "type":"text", "default":""},
+    {"id":"banner", "label":"页面横幅", "type":"image", "default":""}
+  ]
+}
+```
+
+文章值来自 [publicFields](publishing.md#公开字段与封面)，只返回声明且类型相符的值；缺失或不符合主题约束时使用默认值。声明不会授权读取其他 YAML 属性或知识库文件。独立页字段在后台生成控件，按页面与主题 ID 保存，其他主题即便声明同名字段也不会读到它们。示例见 [Plain Journal 的页面片段](../examples/themes/plain-journal/page-templates/profile.html)。
+
+```go-html-template
+{{with .Post}}
+  {{if .Sticky}}<small>置顶</small>{{end}}
+  {{with .Fields.series}}<span>{{.}}</span>{{end}}
+  {{with .CoverURL}}<img src="{{.}}" alt="">{{end}}
+{{end}}
+{{with .Page}}{{with .Fields.subtitle}}<p>{{.}}</p>{{end}}{{end}}
+```
+
+文章列表、相邻文章和查询结果同样提供 `CoverURL`、`Format`、`Sticky`、`Fields` 和手写摘要 `Excerpt`。没有封面时 `CoverURL` 为空，[Paper Notes](../examples/themes/paper-notes/index.html) 演示了用 `or .CoverURL $.Options.defaultCover` 选择默认图。默认图仅影响显示，不改变 `hasCover` 查询结果。
 
 ## 声明主题设置
 
@@ -138,13 +168,15 @@ cp -R examples/themes/plain-journal data/themes/
 | `select` | 字符串，必须匹配 `choices` 中一个选项。每项含唯一字符串 `value`（最多 256 字节）和 `label`，共 1–64 项 |
 | `color` | 六位十六进制颜色，如 `#406c50` |
 | `url` | 空字符串、无凭据的 HTTPS 地址或以单个 `/` 开头的站内路径，最多 2048 字节 |
-| `image` | 空字符串、无凭据的 HTTPS 地址或 `assets/` 内已有位图的相对路径。填 `photos/cover.webp` 时，模板收到 `/theme-assets/<主题ID>/photos/cover.webp`。不能直接引用知识库路径 |
+| `image` | 空字符串、[站点图片](publishing.md#站点图片)、无凭据的 HTTPS 地址或 `assets/` 内已有位图的相对路径。填 `photos/cover.webp` 时，模板收到 `/theme-assets/<主题ID>/photos/cover.webp`。不能直接引用知识库路径 |
 | `repeater` | 对象数组，`maxItems` 必填且为 1–24，`fields` 声明 1–16 个子字段。不能嵌套重复组 |
 
 ## 后台接口
 
 以下接口需要登录。`GET /admin/api/themes` 的 `themes[].hasSettings` 标识是否有设置项。
 
+- `GET /admin/api/site-media` 返回当前站点的 `items`，每项有 `url` 和 `size`（字节）。`POST` 同地址提交单张 `multipart/form-data` 图片，字段为 `file`。成功返回 201 和 `{url, size}`。`GET /site-media/{blob}` 为公开图片地址，不需要登录。
+- `GET /admin/api/pages` 包含 `pageFields` 声明及 `fieldTheme` 主题 ID。独立页详情含 `fields` 和 `fieldTheme`。创建、编辑或预览时按当前声明同时提交这两项，更新仍需要 `revision`。不传两项则保留已保存值。类型错误返回 400，主题 ID 过期返回 409。
 - `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values` 和 `revision`。无设置项返回 404。
 - `PUT /admin/api/themes/{id}/settings` 用 `application/json` 提交 `{ "revision": "读取时返回的修订号", "values": { "showCards": false, "cards": [] } }`，成功后返回新的完整设置和修订号。`values` 是整份替换，省略的字段使用声明默认值，显式空字符串、空数组和 `false` 按字段类型保留。请求体最多 512 KiB，补全后的值最多 256 KiB。
 - `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/posts/<ID>` 或 `/pages/<短地址>`。首页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。

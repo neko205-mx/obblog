@@ -131,14 +131,14 @@ func (t publicTheme) pageTemplateCatalog() []pageTemplate {
 	return append([]pageTemplate{friendsPageTemplate}, t.pageTemplates...)
 }
 
-func (a *App) acceptsPageTemplate(id string) bool {
+func (t publicTheme) acceptsPageTemplate(id string) bool {
 	if id == "" || id == friendsTemplateID {
 		return true
 	}
 	if !publication.ValidPageTemplate(id) {
 		return false
 	}
-	_, ok := a.effectivePublicTheme().pageTemplate(id)
+	_, ok := t.pageTemplate(id)
 	return ok
 }
 
@@ -155,9 +155,10 @@ func (t publicTheme) executePageFragment(item pageTemplate, data themeData) (tem
 	return template.HTML(body.String()), nil
 }
 
-func pageThemeData(blog *publication.Blog, page publication.BlogPage, rendered *markdown.Result) themeData {
+func (t publicTheme) pageThemeData(blog *publication.Blog, page publication.BlogPage, rendered *markdown.Result) themeData {
 	data := newThemeData(blog)
-	data.Page = &themePage{Title: page.Title, URL: publication.PageURL(page.Slug), UpdatedAt: page.UpdatedAt, Template: page.Template}
+	projected := t.publicPage(&page)
+	data.Page = &projected
 	data.Content, data.Headings, data.FriendLinks = template.HTML(rendered.HTML), rendered.Headings, rendered.FriendLinks
 	return data
 }

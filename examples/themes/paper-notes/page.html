@@ -4,7 +4,7 @@
 <body id="top" class="paper-notes">
 {{template "paper-header" .}}
 <main id="content" class="paper-wrap"><div class="paper-card">
-  <header class="paper-title"><h1>{{.Page.Title}}</h1></header>
+  <header class="paper-title"><h1>{{.Page.Title}}</h1>{{with .Page.Fields.subtitle}}<p>{{.}}</p>{{end}}{{with .Page.Fields.banner}}<img class="feed-cover" src="{{.}}" alt="">{{end}}</header>
   {{template "paper-content" .}}
 </div></main>
 {{template "paper-footer" .}}

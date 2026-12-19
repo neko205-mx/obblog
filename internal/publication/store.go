@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -26,6 +27,12 @@ import (
 )
 
 type Article struct {
+	Summary     string                  `json:"summary,omitempty"`
+	Sticky      bool                    `json:"sticky,omitempty"`
+	Format      string                  `json:"format,omitempty"`
+	CoverURL    string                  `json:"coverURL,omitempty"`
+	CoverBlob   string                  `json:"coverBlob,omitempty"`
+	Fields      map[string]any          `json:"fields,omitempty"`
 	ID          string                  `json:"id"`
 	Path        string                  `json:"path"`
 	Title       string                  `json:"title"`
@@ -304,7 +311,14 @@ func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article
 func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, raw []byte) (*Article, error) {
 	article := *previous
 	article.Source = string(raw)
-	meta := markdown.ExtractPublicationFrontMatter(raw)
+	meta, err := markdown.ExtractPublicationFrontMatter(raw)
+	if err != nil {
+		return nil, err
+	}
+	article.Summary, article.Sticky, article.Format, article.Fields = meta.Summary, meta.Sticky, meta.Format, meta.Fields
+	if err := s.prepareCover(v, snapshot, &article, meta); err != nil {
+		return nil, err
+	}
 	article.Title, article.Tags, article.Categories = meta.Title, meta.Tags, meta.Categories
 	if article.UseFrontMatterDate && !meta.Date.IsZero() && !meta.Date.After(time.Now()) {
 		article.PublishedAt = meta.Date
@@ -362,6 +376,8 @@ func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *A
 		return nil, err
 	}
 	if previous.References != nil && (oldRendered.HTML != rendered.HTML || previous.Title != article.Title || string(oldAssets) != string(newAssets) ||
+		previous.Summary != article.Summary || previous.Sticky != article.Sticky || previous.Format != article.Format ||
+		previous.PublicCoverURL() != article.PublicCoverURL() || !maps.Equal(previous.Fields, article.Fields) ||
 		!slices.Equal(previous.Tags, article.Tags) || !slices.Equal(previous.Categories, article.Categories)) {
 		article.UpdatedAt = time.Now().UTC()
 		article.Revised = true
@@ -375,8 +391,12 @@ func (s *Store) copyAsset(v *vault.Vault, name string) (string, error) {
 		return "", err
 	}
 	defer source.Close()
+	return s.writeBlob(source, strings.ToLower(path.Ext(name)))
+}
+
+func (s *Store) writeBlob(source io.Reader, ext string) (string, error) {
 	dir := filepath.Join(s.dir, "blobs")
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	f, err := os.CreateTemp(dir, ".copy-")
@@ -395,7 +415,7 @@ func (s *Store) copyAsset(v *vault.Vault, name string) (string, error) {
 	if err = f.Close(); err != nil {
 		return "", err
 	}
-	blob := hex.EncodeToString(hash.Sum(nil)) + strings.ToLower(path.Ext(name))
+	blob := hex.EncodeToString(hash.Sum(nil)) + ext
 	if err = os.Rename(f.Name(), filepath.Join(dir, blob)); err != nil {
 		return "", err
 	}
@@ -477,6 +497,10 @@ func (s *Store) OpenAsset(id, blob string) (*os.File, string, error) {
 		if article.ID != id || !article.Enabled {
 			continue
 		}
+		if blob == article.CoverBlob {
+			f, err := os.Open(filepath.Join(s.dir, "blobs", blob))
+			return f, "cover" + path.Ext(blob), err
+		}
 		for name, stored := range article.Assets {
 			if stored == blob {
 				f, err := os.Open(filepath.Join(s.dir, "blobs", blob))
@@ -539,6 +563,7 @@ func cloneBlog(b *Blog) *Blog {
 	out.Pages = make([]*BlogPage, 0, len(b.Pages))
 	for _, page := range b.Pages {
 		copied := *page
+		copied.ThemeFields = cloneThemeFields(page.ThemeFields)
 		out.Pages = append(out.Pages, &copied)
 	}
 	return &out

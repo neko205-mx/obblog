@@ -3,5 +3,12 @@
   "version": "1.0.0",
   "description": "简洁的顶部导航、浅灰背景和卡片式文章列表。",
   "apiVersion": 2,
+  "postFields": [
+    {"id":"series", "type":"text", "label":"系列名称", "default":""}
+  ],
+  "pageFields": [
+    {"id":"subtitle", "type":"text", "label":"副标题", "default":""},
+    {"id":"banner", "type":"image", "label":"页面横幅", "default":""}
+  ],
   "settings": "settings.json"
 }

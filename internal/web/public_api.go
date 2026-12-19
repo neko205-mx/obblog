@@ -4,8 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-
-	"obblog/internal/publication"
 )
 
 func (a *App) publicAPIRoutes(mux *http.ServeMux) {
@@ -48,6 +46,7 @@ func (a *App) publicListAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		f.related = anchor
 	}
+	q.postFields = a.publicThemeFor(q.blog.PublicTheme).postFields
 	result, err := q.list(f, maxPostLimit)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "文章渲染失败")
@@ -88,9 +87,10 @@ func (a *App) publicTermsAPI(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) publicPagesAPI(w http.ResponseWriter, r *http.Request) {
 	blog := a.publicBlog()
+	theme := a.publicThemeFor(blog.PublicTheme)
 	pages := make([]themePage, 0, len(blog.Pages))
 	for _, page := range blog.Pages {
-		pages = append(pages, themePage{Title: page.Title, URL: publication.PageURL(page.Slug), UpdatedAt: page.UpdatedAt})
+		pages = append(pages, theme.publicPage(page))
 	}
 	respond(w, map[string]any{"pages": pages})
 }
@@ -102,6 +102,7 @@ func (a *App) publicDetailAPI(w http.ResponseWriter, r *http.Request) {
 	var data themeData
 	var err error
 	if id := r.PathValue("id"); id != "" {
+		q.postFields = a.publicThemeFor(q.blog.PublicTheme).postFields
 		data, err = q.postData(id)
 	} else {
 		data, err = q.pageData(r.PathValue("slug"), a.publicThemeFor(q.blog.PublicTheme))

@@ -12,6 +12,9 @@ function setup(t, { catalog, detail, preview } = {}) {
     return {
       tag, value: "", children: [], dataset: {}, attributes: {}, listeners: {}, classList: { remove() {} },
       focus() { focused = this; }, select() {},
+      setCustomValidity(message) { this.validationMessage = message; },
+      reportValidity() { return !this.validationMessage; },
+      querySelectorAll() { return this.children.slice(1).map(row => row.children[1]); },
       addEventListener(name, fn) { this.listeners[name] = fn; },
       setAttribute(key, value) { this.attributes[key] = value; },
       removeAttribute(key) { delete this.attributes[key]; },
@@ -136,4 +139,33 @@ test("custom template HTML can only be assigned to a sandboxed iframe", async t 
   assert.equal($("page-preview-warning").hidden, true);
   await $("close-editor").onclick();
   assert.equal(preview.children.length, 0);
+});
+
+
+test("typed page fields preserve explicit false and empty text across preview and save", async t => {
+  const detail = { slug: "info", title: "Info", source: "Body", url: "/pages/info", revision: "v1",
+    fieldTheme: "sample", fields: { caption: "", show: false } };
+  const pageFields = [
+    { id: "caption", label: "Caption", type: "text", default: "Example" },
+    { id: "show", label: "Show", type: "boolean", default: true },
+  ];
+  const { $, pages, calls } = setup(t, { detail, catalog: () => ({ pages: [detail], limit: 12, fieldTheme: "sample", pageFields }) });
+  await settle();
+  await $("page-list").children[0].children[1].onclick();
+  const [caption, show] = $("page-fields").querySelectorAll();
+  assert.equal(caption.value, "");
+  assert.equal(show.checked, false);
+  assert.equal(pages.dirty, false);
+  await waitPreview();
+  assert.deepEqual(calls[0][2].fields, detail.fields);
+  caption.value = "Changed";
+  caption.oninput();
+  assert.equal(pages.dirty, true);
+  await $("save-note").onclick();
+  const write = calls.find(([, method]) => method === "PUT")[2];
+  assert.equal(write.fieldTheme, "sample");
+  assert.equal(write.revision, "v1");
+  assert.deepEqual(write.fields, { caption: "Changed", show: false });
+  assert.equal(pages.dirty, false);
+  await $("close-editor").onclick();
 });

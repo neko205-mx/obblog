@@ -4,6 +4,7 @@
       "id": "reading",
       "title": "阅读版式",
       "fields": [
+        {"id": "defaultCover", "label": "文章默认封面", "description": "只在文章没有指定封面时显示。", "type": "image", "default": ""},
         {"id": "showOutline", "label": "显示文章和独立页目录", "type": "boolean", "default": true},
         {"id": "fontSize", "label": "正文字号（像素）", "type": "number", "min": 14, "max": 24, "default": 16}
       ]

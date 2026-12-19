@@ -72,6 +72,13 @@ code, pre { font-family: var(--mono); }
   .publication-filters select { max-width: none; }
 }
 .blog-template-actions a { display: inline-flex; align-items: center; min-height: 36px; white-space: nowrap; }
+#site-media { width: min(720px, 94vw); max-height: 85vh; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+#site-media::backdrop { background: #1119; }
+#media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
+#media-grid button { font-size: 12px; overflow-wrap: anywhere; padding: 8px; }
+#media-grid img { width: 100%; height: 96px; object-fit: contain; display: block; margin-bottom: 6px; }
+.media-input { display: flex; gap: 8px; flex-wrap: wrap; }
+.media-input input { flex: 1 1 180px; }
 #theme-settings { overflow-wrap: anywhere; }
 #theme-settings-fields, .theme-repeater { margin: 0; padding: 0; border: 0; }
 .theme-group { margin: 14px 0 0; padding: 4px 16px 12px; border: 1px solid var(--border); border-radius: 7px; }

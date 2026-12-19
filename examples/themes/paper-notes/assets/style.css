@@ -75,3 +75,5 @@ body.paper-notes {
   .paper-outline { grid-row: 1; position: static; }
   .paper-outline ul { max-height: 12rem; }
 }
+
+.feed-cover { display: block; width: 100%; max-height: 20rem; object-fit: cover; margin-block: .75rem; border-radius: .4rem; }

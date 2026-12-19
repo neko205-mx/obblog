@@ -10,6 +10,8 @@
   <main class="journal-wrap" id="journal-content">
     <header class="journal-heading">
       <a class="journal-back" href="/">返回文章列表</a>
+      {{with .Post.CoverURL}}<img class="feed-cover" src="{{.}}" alt="">{{end}}
+      {{with .Post.Fields.series}}<small>{{.}}</small>{{end}}
       <h1{{with .Post.TitleID}} id="{{.}}"{{end}}>{{.Post.Title}}</h1>
       <p class="journal-meta">
         {{with .Site.Author}}<span>{{.}}</span>{{end}}

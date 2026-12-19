@@ -37,6 +37,8 @@ var themeViews = []string{"index", "post", "page"}
 const themeAPIVersion = 2
 
 type themeManifest struct {
+	PostFields    contentFields      `json:"postFields"`
+	PageFields    contentFields      `json:"pageFields"`
 	Name          string             `json:"name"`
 	Version       string             `json:"version"`
 	Description   string             `json:"description"`
@@ -55,10 +57,11 @@ type publicThemeInfo struct {
 }
 
 type publicTheme struct {
-	info          publicThemeInfo
-	tmpl          *template.Template
-	pageTemplates []pageTemplate
-	schema        themeSettingsSchema
+	postFields, pageFields contentFields
+	info                   publicThemeInfo
+	tmpl                   *template.Template
+	pageTemplates          []pageTemplate
+	schema                 themeSettingsSchema
 	// Request-local binding. Only options crosses the public template boundary.
 	values, options map[string]any
 	storeRevision   string
@@ -73,24 +76,29 @@ type themeSite struct {
 	ArchiveURL                                       string
 }
 type themePost struct {
-	ID          string        `json:"id"`
-	Title       string        `json:"title"`
-	URL         string        `json:"url"`
-	Excerpt     string        `json:"excerpt,omitempty"`
-	TitleID     string        `json:"-"`
-	DateShort   string        `json:"dateShort"`
-	PublishedAt time.Time     `json:"publishedAt"`
-	UpdatedAt   time.Time     `json:"updatedAt"`
-	ShowUpdated bool          `json:"-"`
-	Words       int           `json:"words"`
-	Tags        []archiveTerm `json:"tags"`
-	Categories  []archiveTerm `json:"categories"`
+	CoverURL    string         `json:"coverURL"`
+	Sticky      bool           `json:"sticky"`
+	Format      string         `json:"format"`
+	Fields      map[string]any `json:"fields"`
+	ID          string         `json:"id"`
+	Title       string         `json:"title"`
+	URL         string         `json:"url"`
+	Excerpt     string         `json:"excerpt,omitempty"`
+	TitleID     string         `json:"-"`
+	DateShort   string         `json:"dateShort"`
+	PublishedAt time.Time      `json:"publishedAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
+	ShowUpdated bool           `json:"-"`
+	Words       int            `json:"words"`
+	Tags        []archiveTerm  `json:"tags"`
+	Categories  []archiveTerm  `json:"categories"`
 }
 type themePage struct {
-	Title     string    `json:"title"`
-	URL       string    `json:"url"`
-	Template  string    `json:"-"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Fields    map[string]any `json:"fields"`
+	Title     string         `json:"title"`
+	URL       string         `json:"url"`
+	Template  string         `json:"-"`
+	UpdatedAt time.Time      `json:"updatedAt"`
 }
 type themeData struct {
 	Pagination             pagination
@@ -153,6 +161,13 @@ var builtinPublicTheme = func() publicTheme {
 		info:   publicThemeInfo{ID: defaultPublicTheme, Name: "OB Journal", Version: "2", Description: "内置默认主题", HasSettings: true},
 		tmpl:   template.Must(template.New("public").Funcs(themeFunctions(defaultPublicTheme)).Option("missingkey=error").ParseFS(assets, "static/public.html")),
 		schema: schema,
+		pageFields: contentFields{
+			{ID: "subtitle", Label: "副标题", Type: "text", Default: ""},
+			{ID: "banner", Label: "页面横幅", Type: "image", Default: ""},
+		},
+	}
+	if err := t.pageFields.validate(false); err != nil {
+		panic(err)
 	}
 	t.values, t.options, err = schema.resolve(nil, defaultPublicTheme, nil)
 	if err != nil {
@@ -240,6 +255,13 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 	if manifest.APIVersion != themeAPIVersion {
 		return theme, fmt.Errorf("不支持的主题模板接口版本 %d，仅接受版本 %d", manifest.APIVersion, themeAPIVersion)
 	}
+	theme.postFields, theme.pageFields = manifest.PostFields, manifest.PageFields
+	if err := theme.postFields.validate(true); err != nil {
+		return theme, err
+	}
+	if err := theme.pageFields.validate(false); err != nil {
+		return theme, err
+	}
 	if manifest.Settings != nil {
 		theme.schema, err = loadThemeSettingsSchema(root, *manifest.Settings)
 		if err != nil {
@@ -309,6 +331,7 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 // Never execute the external theme's parsed prototype. Both validation and
 // rendering get their own clone, with the same query shared by all fragments.
 func (t publicTheme) withQuery(q *PublicQuery) (publicTheme, error) {
+	q.postFields = t.postFields
 	if t.info.ID == defaultPublicTheme {
 		return t, nil
 	}
@@ -357,7 +380,7 @@ func (t publicTheme) validate() error {
 	}
 	stamp := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	article := &publication.Article{ID: strings.Repeat("1", 32), Path: "example.md", Title: "示例文章", Source: "示例正文", Enabled: true, PublishedAt: stamp, UpdatedAt: stamp, Revised: true}
-	post := postThemeSummary(article, nil)
+	post := t.postFields.summary(article, nil)
 	data.Pagination = pagination{Page: 1, Limit: defaultPostLimit, Total: 1, TotalPages: 1}
 	trial := func(view string, fixture themeData) error {
 		bound, err := t.withQuery(newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0))
@@ -367,7 +390,7 @@ func (t publicTheme) validate() error {
 		_, err = bound.execute(view, fixture)
 		return err
 	}
-	page := themePage{Title: "示例页面", URL: "/pages/example", UpdatedAt: stamp}
+	page := themePage{Fields: t.pageFields.project(nil), Title: "示例页面", URL: "/pages/example", UpdatedAt: stamp}
 	for _, view := range themeViews {
 		fixture := data
 		switch view {
@@ -605,6 +628,11 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 	if err != nil && !preview && t.info.ID != defaultPublicTheme {
 		// data still contains only safe Markdown, not untrusted theme markup.
 		t = builtinPublicTheme
+		if data.Page != nil {
+			page := *data.Page
+			page.Fields = t.pageFields.project(nil)
+			data.Page = &page
+		}
 		body, err = t.execute(view, data)
 	}
 	if err != nil {
@@ -622,11 +650,15 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 	_, _ = w.Write(body)
 }
 
-func postThemeSummary(article *publication.Article, rendered *markdown.Result) themePost {
-	post := themePost{ID: article.ID, Title: article.Title, URL: publication.URL(article.ID), DateShort: article.PublishedAt.In(blogTimeZone).Format("01-02"),
+func (fields contentFields) summary(article *publication.Article, rendered *markdown.Result) themePost {
+	post := themePost{Fields: fields.project(article.Fields), CoverURL: article.PublicCoverURL(), Sticky: article.Sticky, Format: article.Format, Excerpt: article.Summary,
+		ID: article.ID, Title: article.Title, URL: publication.URL(article.ID), DateShort: article.PublishedAt.In(blogTimeZone).Format("01-02"),
 		PublishedAt: article.PublishedAt, UpdatedAt: article.UpdatedAt, ShowUpdated: article.Revised,
 		Words: article.Words, Tags: articleTerms(article.Tags, false), Categories: articleTerms(article.Categories, true)}
-	if rendered != nil {
+	if post.Format == "" {
+		post.Format = "standard"
+	}
+	if post.Excerpt == "" && rendered != nil {
 		post.Excerpt = rendered.Excerpt
 	}
 	return post

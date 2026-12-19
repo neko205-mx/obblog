@@ -152,18 +152,21 @@ func buildSearchDocuments(ctx context.Context, q *PublicQuery, key searchIndexKe
 	}
 	docs := make([]searchDocument, 0, count)
 	remaining := maxSearchBytes
-	add := func(kind, title, link, markup string, tags, categories []string) error {
+	add := func(kind, title, link, markup, summary string, tags, categories []string) error {
 		body, err := visibleSearchText(markup)
 		if err != nil {
 			return err
 		}
 		// Separate fields so a phrase cannot accidentally span two labels.
-		text := strings.ToLower(strings.Join([]string{title, strings.Join(tags, "\n"), strings.Join(categories, "\n"), body}, "\n"))
-		excerpt := body
+		text := strings.ToLower(strings.Join([]string{title, strings.Join(tags, "\n"), strings.Join(categories, "\n"), summary, body}, "\n"))
+		excerpt := summary
+		if excerpt == "" {
+			excerpt = body
+		}
 		n := 0
-		for i := range body {
+		for i := range excerpt {
 			if n == 140 {
-				excerpt = body[:i] + "…"
+				excerpt = excerpt[:i] + "…"
 				break
 			}
 			n++
@@ -183,7 +186,7 @@ func buildSearchDocuments(ctx context.Context, q *PublicQuery, key searchIndexKe
 		if err != nil {
 			return nil, err
 		}
-		if err := add("post", post.Title, publication.URL(post.ID), rendered.HTML, post.Tags, post.Categories); err != nil {
+		if err := add("post", post.Title, publication.URL(post.ID), rendered.HTML, post.Summary, post.Tags, post.Categories); err != nil {
 			return nil, err
 		}
 	}
@@ -195,7 +198,7 @@ func buildSearchDocuments(ctx context.Context, q *PublicQuery, key searchIndexKe
 		if err != nil {
 			return nil, err
 		}
-		if err := add("page", page.Title, publication.PageURL(page.Slug), rendered.HTML, nil, nil); err != nil {
+		if err := add("page", page.Title, publication.PageURL(page.Slug), rendered.HTML, "", nil, nil); err != nil {
 			return nil, err
 		}
 	}

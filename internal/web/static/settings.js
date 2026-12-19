@@ -1,3 +1,4 @@
+import { openSiteMedia } from "./site-media.mjs";
 import { initPages } from "./pages.js";
 import { initThemeSettings } from "./theme-settings.mjs";
 import { isArmored, loginRedirect, passwordProblem, requireChallenge, signingControls } from "./recovery-controls.mjs";
@@ -420,6 +421,8 @@ async function saveAppearance() {
     $("appearance-state").textContent = "保存失败";
   } finally { setSiteBusy(false); }
 }
+
+$("site-media-open").onclick = () => openSiteMedia();
 
 // Public blog templates are independent of the workbench palette above.
 const themeEndpoint = "/admin/api/themes";

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"obblog/internal/markdown"
 	"obblog/internal/vault"
 )
 
@@ -143,7 +144,7 @@ func (state *diskState) validate() error {
 	}
 	imports := map[origin]bool{}
 	for name, a := range state.Articles {
-		if a == nil || a.Path != name || !vault.ValidPath(name) || vault.Kind(name) != "note" || !validID(a.ID) || ids[a.ID] || a.Title == "" || a.PublishedAt.IsZero() || a.UpdatedAt.IsZero() || len(a.Source) > vault.MaxNoteSize || a.Assets == nil || a.References == nil {
+		if a == nil || !validArticleFields(a) || a.Path != name || !vault.ValidPath(name) || vault.Kind(name) != "note" || !validID(a.ID) || ids[a.ID] || a.Title == "" || a.PublishedAt.IsZero() || a.UpdatedAt.IsZero() || len(a.Source) > vault.MaxNoteSize || a.Assets == nil || a.References == nil {
 			return errors.New("无效的文章发布记录")
 		}
 		ids[a.ID] = true
@@ -184,7 +185,12 @@ func (b *Blog) validate() error {
 			return ErrInvalidPage
 		}
 		input := PageInput{Slug: p.Slug, Title: p.Title, Source: p.Source, Template: p.Template}
-		if clean, err := validatePage(input); err != nil || clean != input {
+		for theme, fields := range p.ThemeFields {
+			if !templateThemeID.MatchString(theme) || fields == nil || !markdown.ValidContentFields(fields) {
+				return ErrInvalidPage
+			}
+		}
+		if clean, err := validatePage(input); err != nil || clean.Title != input.Title || clean.Slug != input.Slug {
 			return ErrInvalidPage
 		}
 		seen[p.Slug] = true

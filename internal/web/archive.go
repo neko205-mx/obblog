@@ -109,7 +109,7 @@ func archiveTerms(index map[string]archiveTerm, f postQuery, category bool) []ar
 
 func (q *PublicQuery) archive(f postQuery) archiveData {
 	tags, categories := map[string]archiveTerm{}, map[string]archiveTerm{}
-	data := archiveData{Title: "归档", Query: f.Query, Tag: f.Tag, Category: f.Category, Filtered: f.Query != "" || f.Tag != "" || f.Category != "" || f.Year != 0 || f.Month != 0 || f.Include != "" || f.Exclude != ""}
+	data := archiveData{Title: "归档", Query: f.Query, Tag: f.Tag, Category: f.Category, Filtered: f.Query != "" || f.Tag != "" || f.Category != "" || f.Year != 0 || f.Month != 0 || f.Include != "" || f.Exclude != "" || f.Format != "" || f.HasCover != ""}
 	for _, article := range q.posts {
 		data.Stats.Posts++
 		data.Stats.Words += article.Words
@@ -158,6 +158,8 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 		return
 	}
 	q := a.publicQuery()
+	theme := a.themeForRequest(q, preview)
+	q.postFields = theme.postFields
 	result, err := q.list(f, maxPostLimit)
 	if err != nil {
 		fail(w, 500, "文章渲染失败")
@@ -183,5 +185,5 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 		data.Pagination.PrevURL = wrap(data.Pagination.PrevURL)
 		data.Pagination.NextURL = wrap(data.Pagination.NextURL)
 	}
-	writeThemedPage(w, view, data, a.themeForRequest(q, preview), preview != nil, q)
+	writeThemedPage(w, view, data, theme, preview != nil, q)
 }

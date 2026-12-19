@@ -15,6 +15,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"obblog/internal/markdown"
+	"obblog/internal/publication"
 )
 
 type themeSettingsSchema struct {
@@ -101,17 +104,7 @@ func checkThemeJSONValue(d *json.Decoder, depth int) error {
 	return err
 }
 
-var themeSettingID = regexp.MustCompile(`^[a-z][A-Za-z0-9_]{0,63}$`)
 var themeSettingColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
-func validThemeSettingID(id string) bool {
-	// IDs become object properties in the admin form and keys in Go templates.
-	switch id {
-	case "constructor", "prototype", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf":
-		return false
-	}
-	return themeSettingID.MatchString(id)
-}
 
 func validThemeLabel(label string) bool {
 	return strings.TrimSpace(label) != "" && len(label) <= 120
@@ -144,7 +137,7 @@ func parseThemeSettingsSchema(root *os.Root, data []byte) (themeSettingsSchema, 
 	defaults := map[string]any{}
 	total := 0
 	for _, group := range schema.Groups {
-		if !validThemeSettingID(group.ID) || groups[group.ID] || !validThemeLabel(group.Title) || len(group.Fields) == 0 {
+		if !markdown.ValidFieldName(group.ID) || groups[group.ID] || !validThemeLabel(group.Title) || len(group.Fields) == 0 {
 			return empty, fmt.Errorf("无效或重复的主题设置组 %q", group.ID)
 		}
 		groups[group.ID] = true
@@ -170,7 +163,7 @@ func parseThemeSettingsSchema(root *os.Root, data []byte) (themeSettingsSchema, 
 }
 
 func (f *themeSettingsField) validate(root *os.Root, child bool) error {
-	if !validThemeSettingID(f.ID) || !validThemeLabel(f.Label) || len(f.Description) > 1000 || f.Default == nil {
+	if !markdown.ValidFieldName(f.ID) || !validThemeLabel(f.Label) || len(f.Description) > 1000 || f.Default == nil {
 		return errors.New("请检查 id、label、description 和必填的 default")
 	}
 	if f.Type != "number" && (f.Min != nil || f.Max != nil) || f.Min != nil && f.Max != nil && *f.Min > *f.Max {
@@ -290,6 +283,9 @@ func (f themeSettingsField) resolveValue(root *os.Root, id string, v any) (any, 
 		valid = isString && themeSettingColor.MatchString(s)
 	case "url", "image":
 		valid = isString && len(s) <= 2048 && (s == "" || validThemeLink(s, f.Type == "url"))
+		if f.Type == "image" && publication.ValidSiteMediaURL(s) {
+			valid = true
+		}
 		if f.Type == "image" && !valid && root != nil && strings.HasPrefix(themeAssetType(s), "image/") {
 			file, err := openThemeFile(root, "assets/"+s)
 			if err != nil {

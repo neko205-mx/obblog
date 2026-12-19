@@ -19,6 +19,7 @@ import (
 )
 
 type Runtime struct {
+	origins     siteOrigins
 	mu          sync.RWMutex
 	installMu   sync.Mutex
 	dir         string
@@ -116,7 +117,8 @@ func (rt *Runtime) Close() error {
 	return rt.closeErr
 }
 
-func (rt *Runtime) Handler() http.Handler { return protect(http.HandlerFunc(rt.serve)) }
+func (rt *Runtime) Handler() http.Handler { return protect(http.HandlerFunc(rt.routeOrigin)) }
+
 func (rt *Runtime) serve(w http.ResponseWriter, r *http.Request) {
 	rt.mu.RLock()
 	closed := rt.closed
@@ -405,6 +407,7 @@ func (rt *Runtime) configure(w http.ResponseWriter, r *http.Request, initial boo
 		Recovery:     old.Recovery,
 	}
 	a := newApp(c, rt.dir)
+	a.setOrigins(rt.origins)
 	if err := a.openVault(c); err != nil {
 		fail(w, 400, err.Error())
 		return

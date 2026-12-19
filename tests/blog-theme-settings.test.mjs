@@ -13,7 +13,7 @@ const themes = [
   { id: "broken", name: "Broken", error: "模板有误" },
 ];
 
-function setup(request, menus = { beginThemeChange: () => true, endThemeChange() {} }) {
+function setup(request, menus = { beginThemeChange: () => true, endThemeChange() {} }, confirm = () => false) {
   const nodes = new Map();
   const element = () => ({
     textContent: "", value: "", hidden: true, disabled: false, children: [],
@@ -31,7 +31,7 @@ function setup(request, menus = { beginThemeChange: () => true, endThemeChange()
     return nodes.get(id);
   };
   const load = runInNewContext(`${code}\nloadBlogThemes`, {
-    $: get, URLSearchParams, request, initThemeSettings, menus,
+    $: get, URLSearchParams, request, initThemeSettings, menus, window: { confirm },
     alertAt(id, text = "") { Object.assign(get(id), { textContent: text, hidden: !text }); },
     el(tag, className, textContent) { return { ...element(), tag, className, textContent }; },
   });
@@ -276,4 +276,42 @@ test("draft preview is sandboxed, late replies are ignored and conflicts keep th
   assert.equal(ui.row(0).value, "original");
   ui.editor("cancel").onclick();
   assert.equal(ui.editor("fields").children.length, 0);
+});
+
+
+test("script consent is explicit, stays on the candidate and never enables a draft preview", async () => {
+  let allow = false, isolated = false, enabled = false;
+  const writes = [];
+  const ui = setup(async (path, options) => {
+    if (options) {
+      writes.push({ path, method: options.method, ...options.body });
+      enabled = options.body.enabled;
+    }
+    return { active: "default", effective: "default", publicOrigin: isolated ? "https://public.example" : "",
+      themes: [themes[0], { ...themes[1], modules: ["app.mjs"], scriptsEnabled: enabled, scriptRevision: `rev${writes.length}` }] };
+  }, undefined, () => allow);
+  await ui.load();
+  ui.choose("journal");
+  assert.equal(ui.get("consent").disabled, true);
+  await ui.get("consent").onclick();
+  assert.equal(writes.length, 0);
+  isolated = true;
+  await ui.load();
+  ui.choose("journal");
+  await ui.get("consent").onclick();
+  assert.equal(writes.length, 0);
+  allow = true;
+  await ui.get("consent").onclick();
+  assert.deepEqual(writes, [{ path: "/admin/api/themes/journal/scripts", method: "PUT", revision: "rev0", enabled: true }]);
+  assert.equal(ui.get("select").value, "journal");
+  ui.get("path").value = "/archives?tag=Go&page=2";
+  ui.get("path").oninput();
+  const preview = new URL(ui.get("live").href);
+  assert.equal(preview.origin, "https://public.example");
+  assert.equal(preview.searchParams.get("path"), ui.get("path").value);
+  assert.match(ui.get("preview-home").href, /^\/admin\/theme-preview\//);
+  await ui.get("consent").onclick();
+  assert.equal(ui.get("live").href, undefined);
+  assert.equal(writes[1].enabled, false);
+  assert.equal(writes[1].revision, "rev1");
 });

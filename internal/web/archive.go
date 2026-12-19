@@ -146,14 +146,14 @@ func (archive *archiveData) group(result postResult) {
 	}
 }
 
-func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *publicTheme) {
+func (a *App) renderPostList(w http.ResponseWriter, r *http.Request, path, raw string, preview *publicTheme) {
 	f, err := parsePostQuery(raw)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
 	q := a.publicQuery()
-	theme := a.themeForRequest(q, preview)
+	theme := a.themeForRequest(r, q, preview)
 	if path == "/author" && q.blog.Author == "" {
 		writeThemedPage(w, "404", newThemeData(q.blog), theme, preview != nil, q)
 		return
@@ -190,7 +190,7 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 		data.Archive = &archive
 	}
 	if preview != nil {
-		data.Pagination.wrapPreview(preview.info.ID)
+		data.Pagination.wrapPreview(theme)
 	}
 	writeThemedPage(w, view, data, theme, preview != nil, q)
 }

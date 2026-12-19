@@ -322,6 +322,7 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 		bound, err := theme.withQuery(q)
 		data := theme.pageThemeData(q.blog, page, rendered)
 		data.View = "page"
+		data.Media = theme.mediaFor("page")
 		theme.bindNavigation(&data, q)
 		if err == nil {
 			err = q.populatePage(&data, item, "")
@@ -330,14 +331,14 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 			var full []byte
 			full, err = bound.execute("page", data)
 			if err == nil {
-				preview.SandboxHTML = string(full)
+				preview.SandboxHTML = string(theme.enhance(w, full, "page", true))
 				preview.FullPage = true
 			}
 		} else if err == nil {
 			var fragment template.HTML
 			fragment, err = bound.executePageFragment(item, data)
 			if err == nil {
-				preview.SandboxHTML = themeFragmentPreview(item, fragment)
+				preview.SandboxHTML = string(theme.enhance(w, []byte(themeFragmentPreview(item, fragment)), "page", true))
 			}
 		}
 		if err != nil {
@@ -496,6 +497,7 @@ func (a *App) publicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /archive.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "archive.css") })
 	mux.HandleFunc("GET /page-templates.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "page-templates.css") })
 	mux.HandleFunc("GET /theme-assets/{id}/{file...}", a.serveThemeAsset)
+	mux.HandleFunc("GET /theme-media/{id}/{file...}", a.serveThemeMedia)
 	// Liveness probe for the container runtime. It touches the store so a
 	// wedged process, not just a closed listener, gets reported.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

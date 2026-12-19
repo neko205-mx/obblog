@@ -442,6 +442,10 @@ function updatePreviewPath() {
   link.hidden = !valid || !theme || Boolean(theme.error) || $("blog-template-more").hidden;
   if (link.hidden) link.removeAttribute("href");
   else link.href = previewURL(theme, path);
+  const live = $("blog-template-live");
+  live.hidden = !themeCatalog?.publicOrigin || !theme?.scriptsEnabled || Boolean(theme.error) || themeSaving || themeLoading || Boolean(path && !valid);
+  if (live.hidden) live.removeAttribute("href");
+  else live.href = `${themeCatalog.publicOrigin}/theme-preview/${encodeURIComponent(theme.id)}?${new URLSearchParams({ path: path || "/" })}`;
   alertAt("blog-template-path-error", path && !valid ? "请输入以 / 开头的公开站内路径，可附筛选条件和页码。" : "");
 }
 
@@ -487,6 +491,16 @@ function renderBlogThemeSelection() {
   $("blog-template-enable").textContent = themeSaving ? "启用中…" : "启用主题";
   alertAt("blog-template-description", [theme?.version, theme?.description].filter(Boolean).join(" · "));
   $("blog-template-more").hidden = !usable || pending || editing;
+  const hasModules = usable && Boolean(theme.modules?.length);
+  $("blog-template-scripts").hidden = !hasModules || editing;
+  if (hasModules) {
+    const isolated = Boolean(themeCatalog.publicOrigin);
+    $("blog-template-script-state").textContent = !isolated ? "仅静态阅读。请配置不同主机的 -public-origin 与 -admin-origin，当前部署不能执行主题脚本。"
+      : theme.scriptsEnabled ? `已允许在 ${themeCatalog.publicOrigin} 运行此版本。` : "脚本未授权。请先核对模块来源，更新模块或清单后需要重新确认。";
+    $("blog-template-modules").textContent = theme.modules.join(" · ");
+    $("blog-template-consent").textContent = theme.scriptsEnabled ? "撤销授权" : "授权脚本";
+    $("blog-template-consent").disabled = pending || (!isolated && !theme.scriptsEnabled);
+  }
   updatePreviewPath();
   const paths = themePaths();
   for (const kind of ["home", "post", "page", "archive"]) {
@@ -551,6 +565,23 @@ $("blog-template-select").onchange = () => {
 };
 $("blog-template-settings").onclick = () => {
   if (!themeLoading && !themeSaving && !themeSettings.id) return themeSettings.open(selectedBlogTheme(), themePaths());
+};
+$("blog-template-consent").onclick = async () => {
+  const theme = selectedBlogTheme();
+  if (!theme?.modules?.length || theme.error || themeSaving || themeLoading || themeSettings.id) return;
+  const enabled = !theme.scriptsEnabled;
+  if (enabled && (!themeCatalog.publicOrigin || !window.confirm(`允许「${theme.name}」在 ${themeCatalog.publicOrigin} 运行以下模块？\n${theme.modules.join("\n")}\n脚本可以读取公开页面、访问访客的站点存储并改变页面行为。只授权你信任的代码。`))) return;
+  themeSaving = true;
+  alertAt("blog-template-error");
+  renderBlogThemeSelection();
+  try {
+    const result = await request(`${themeEndpoint}/${theme.id}/scripts`, { method: "PUT", body: { enabled, revision: theme.scriptRevision } });
+    setBlogThemes(result);
+    $("blog-template-select").value = theme.id;
+  } catch (error) {
+    alertAt("blog-template-error", error.message);
+    $("blog-template-retry").hidden = false;
+  } finally { themeSaving = false; renderBlogThemeSelection(); }
 };
 $("blog-template-retry").onclick = loadBlogThemes;
 $("blog-template-enable").onclick = async () => {

@@ -38,7 +38,11 @@ code, pre { font-family: var(--mono); }
 .settings-section { border-top: 1px solid var(--border); margin: 22px 0 0; padding-top: 18px; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 20px; }
 #blog-template-select { max-width: 440px; }
-#blog-template-description { overflow-wrap: anywhere; }
+#blog-template-description, .script-panel { overflow-wrap: anywhere; }
+.script-panel { padding: 14px 16px; margin-top: 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
+.script-panel code { font-size: .9em; }
+.script-panel .settings-actions { margin-top: 10px; }
+.script-panel p:last-child { margin-bottom: 0; }
 .preview-paths { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px 12px; margin-top: 14px; }
 .preview-paths label, .menu-toolbar label { margin: 0; }
 #blog-template-path-error { grid-column: 1 / -1; margin: 0; }

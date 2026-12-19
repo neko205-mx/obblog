@@ -46,7 +46,62 @@ cp -R examples/themes/plain-journal data/themes/
 | `page.html` | `.Page`、`.Content`、`.Headings` |
 | `archive.html`（可选） | `.Posts`、`.Pagination`、`.Archive`（`Stats`、`Tags`、`Categories`、`Years`、`Matches`、`Filtered`）；未提供时使用内置归档 |
 
-公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。不要嵌入脚本或表单，外部主题禁用脚本和表单提交。
+公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。不要手写脚本标签或依赖表单提交。外部主题默认无脚本，需要交互时声明下面的模块。
+
+## 交互主题
+
+先按[双源部署说明](installation.md#公开站与后台分离)设置两个主机。在「外观 → 博客主题」选择 Paper Notes，核对模块后点「授权脚本」。**启用主题和授权脚本是两个独立操作**。可在启用前从「在公开站交互预览」检查已保存的配置和已发布内容；交互预览网址可公开访问，不传管理会话或草稿。普通管理预览、独立页草稿和主题设置草稿始终不执行主题脚本。
+
+授权按发布站点、主题 ID、清单原始内容和各模块内容保存。更新清单或模块后，旧许可不适用于新内容，需重新检查并授权。撤销后新请求不再提供模块，已载入的页面需刷新。只授权可信代码：模块能访问公开页面和该公开站的浏览器存储，它不是隔离于其他公开站内容的沙箱。不要将凭据、草稿或私有配置放进主题。
+
+### 资源声明
+
+在 `theme.json` 根对象添加 `resources` 和可选的 `publicOptions`。示例假定相应文件和顶层 `fontSize` 设置已存在：
+
+```json
+{
+  "name": "Interactive Journal",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "settings": "settings.json",
+  "publicOptions": ["fontSize"],
+  "resources": [
+    {"type":"style", "path":"reading.css", "views":["post","page"]},
+    {"type":"media", "path":"audio/intro.ogg"},
+    {"type":"module", "path":"reader.mjs"}
+  ]
+}
+```
+
+每个主题最多 32 个资源，`path` 是 `assets/` 下的唯一普通文件，不能使用外部地址、符号链接或隐藏路径。省略 `views` 表示所有视图；提供时必须是非空、无重复的[视图名](#视图和模板回退)数组。`views` 控制加载和投影，不是文件访问权限。
+
+- `style`：本地 `.css`，由服务端加入页面，脚本关闭时仍有效。
+- `media`：`.mp3`、`.ogg`、`.wav`、`.m4a`、`.mp4`、`.webm`。用 `{{index .Media "audio/intro.ogg"}}` 或 `config.media["audio/intro.ogg"]` 获取公开地址，支持 Range 播放。仅声明的文件可经 `/theme-media/<主题ID>/<路径>` 读取。
+- `module`：UTF-8 `.mjs`，单个最多 512 KiB，合计最多 2 MiB。脚本不经过 `/theme-assets/`，只有分源后已授权的版本能从公开模块入口加载。不要依赖远程脚本、内联事件、Worker 或跨源 API。将依赖打包为本地模块或声明所需文件。
+- `publicOptions`：仅将列出的已校验顶层设置投影到 `config.options`；默认空对象。主题设置本身仍可用于 Go 模板。没有脚本权限时不输出浏览器配置。
+
+### 生命周期和局部导航
+
+页面先输出普通 HTML、正文、链接和分页。每个完整文档用**一个** `data-ob-page` 容器包住换页时应替换的内容。播放器等常驻节点放在这个容器之外。无容器时模块仍可挂载，但框架不接管链接。
+
+```js
+export function mount({ root, signal, config, query, navigate }) {
+  const button = root.querySelector("[data-recent]");
+  if (!button) return;
+  button.addEventListener("click", async () => {
+    const { posts } = await query("/api/posts", { limit: 5 }, { signal });
+    if (!signal.aborted) button.textContent = `最近 ${posts.length} 篇`;
+  }, { signal });
+  // 如有定时器或观察器，可同步返回一个清理函数。
+}
+```
+
+- `window.OBTheme` 提供 `config`、`query`、`navigate`。配置递归冻结，含 `theme`、`revision`、`view`、`preview`、`options`、`media` 和 `modules`，每次换页更新。`query(path, params, {signal})` 只读[公开 API](publishing.md#公开查询与搜索)和公开菜单，参数单独编码，不带凭据，不跟随重定向。
+- 监听 `document` 的 `page:ready`（首次挂载）、`page:leave`（旧页离开）、`page:loaded`（新页挂载），`event.detail` 包含 `root` 和 `config`。每页传入独立 `AbortSignal`，离开时取消请求、解除监听并执行模块返回的清理函数。
+- `navigate(url)` 与普通站内链接使用相同的局部换页流程，替换容器并更新标题、样式和历史记录。外链、下载、新窗口、修饰键点击、页内锚点以及标记 `data-ob-native` 的链接保留原生行为。缺失容器、主题版本或公开设置变化、请求失败时使用正常页面导航。交互预览不接管链接。
+- [Paper Notes 示例模块](../examples/themes/paper-notes/assets/interaction.mjs)从下一页复用服务端文章卡片，搜索失败时保留归档入口。字号和配色只存于访客浏览器。在「主题设置 → 页脚 → 音频直链」填写可播放的 HTTPS 或站内音频地址，播放器由访客主动启动。整页刷新会重建播放器，局部换页不会。
+
+管理 API：`GET /admin/api/themes` 提供 `publicOrigin` 和各主题的 `modules`、`scriptRevision`、`scriptsEnabled`。`PUT /admin/api/themes/{id}/scripts` 提交 `{ "enabled": true, "revision": "当前 scriptRevision" }`，撤销时改为 `false`。未分源授权返回 403，旧修订返回 409。`GET /theme-preview/{id}?path=/` 只在公开主机上提供已授权版本的交互预览。
 
 ## 视图和模板回退
 

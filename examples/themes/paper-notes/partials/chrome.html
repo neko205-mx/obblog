@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{{asset "style.css"}}">
 {{end}}
 {{define "paper-header"}}
+<div data-ob-page>
 <a class="paper-skip" href="#content">跳到正文</a>
 <header class="paper-header"><div class="paper-wrap paper-bar">
   <a class="paper-brand" href="/">{{.Site.Title}}</a>
@@ -22,6 +23,11 @@
     <a href="{{.Site.ArchiveURL}}#tags">标签</a>
     {{end}}
     {{template "menu-items" .Menus.primary}}
+    <span class="paper-tools" hidden>
+      <button type="button" data-search>搜索</button>
+      <button type="button" data-size aria-label="切换正文字号">Aa</button>
+      <button type="button" data-mode>配色</button>
+    </span>
   </nav>
 </div></header>
 {{end}}
@@ -36,6 +42,12 @@
   {{end}}
   <a href="#top">返回顶部 ↑</a>
 </footer>
+<dialog class="paper-dialog" id="paper-search" aria-label="全文搜索">
+  <div class="paper-dialog-bar"><input type="search" placeholder="搜索文章和页面" aria-label="搜索文章和页面"><button type="button" data-close>关闭</button></div>
+  <p role="status"></p><ul></ul><a href="/archives" data-fallback>浏览归档</a>
+</dialog>
+<dialog class="paper-dialog" id="paper-photo" aria-label="查看大图"><button type="button" data-close>关闭</button><img alt=""></dialog>
+</div>
 {{end}}
 {{define "paper-content"}}
 <div class="paper-reading">

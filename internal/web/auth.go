@@ -26,6 +26,12 @@ func secureRequest(r *http.Request) bool {
 }
 
 func (a *App) sessionCookieName() string {
+	if a.origins.secureAdmin() {
+		if a.testMode {
+			return "__Host-obvault_test_session"
+		}
+		return "__Host-obvault_session"
+	}
 	if a.testMode {
 		return "obvault_test_session"
 	}
@@ -88,7 +94,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	if a.testMode {
 		maxAge = 0
 	}
-	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Value: token, Path: "/admin/", HttpOnly: true, Secure: a.auth.secure || secureRequest(r), SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Value: token, Path: a.origins.cookiePath("/admin/"), HttpOnly: true, Secure: a.auth.secure || secureRequest(r), SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 	respond(w, map[string]bool{"ok": true})
 }
 
@@ -103,7 +109,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Path: "/admin/", MaxAge: -1, HttpOnly: true, Secure: a.auth.secure || secureRequest(r), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: a.sessionCookieName(), Path: a.origins.cookiePath("/admin/"), MaxAge: -1, HttpOnly: true, Secure: a.auth.secure || secureRequest(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (a *App) gate(next http.Handler) http.Handler {

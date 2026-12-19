@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "description": "简洁的顶部导航、浅灰背景和卡片式文章列表。",
   "apiVersion": 2,
+  "resources": [
+    {"type":"style", "path":"interaction.css"},
+    {"type":"module", "path":"interaction.mjs"}
+  ],
+  "publicOptions": ["fontSize", "audioURL"],
   "menus": [
     {"id":"primary", "label":"顶部导航"},
     {"id":"footer", "label":"页脚导航"}

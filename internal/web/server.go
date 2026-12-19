@@ -29,6 +29,8 @@ import (
 var assets embed.FS
 
 type App struct {
+	origins      siteOrigins
+	reader       http.Handler
 	vault        *vault.Vault
 	testMode     bool
 	auth         authentication
@@ -114,6 +116,7 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("POST /api/themes", a.activateTheme)
 	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
 	private.HandleFunc("PUT /api/themes/{id}/settings", a.themeSettings)
+	private.HandleFunc("PUT /api/themes/{id}/scripts", a.setThemeScripts)
 	private.HandleFunc("GET /theme-preview/{id}", a.previewTheme)
 	private.HandleFunc("POST /theme-preview/{id}", a.previewTheme)
 	private.HandleFunc("GET /api/pages", a.listStandalonePages)

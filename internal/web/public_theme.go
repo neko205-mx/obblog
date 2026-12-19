@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,6 +36,8 @@ var themeViews = []string{"index", "post", "page"}
 const themeAPIVersion = 2
 
 type themeManifest struct {
+	Resources     []themeResource    `json:"resources"`
+	PublicOptions []string           `json:"publicOptions"`
 	Menus         []menuLocation     `json:"menus"`
 	PostFields    contentFields      `json:"postFields"`
 	PageFields    contentFields      `json:"pageFields"`
@@ -49,15 +50,20 @@ type themeManifest struct {
 }
 
 type publicThemeInfo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Description string `json:"description"`
-	HasSettings bool   `json:"hasSettings"`
-	Error       string `json:"error,omitempty"`
+	Modules        []string `json:"modules,omitempty"`
+	ScriptRevision string   `json:"scriptRevision,omitempty"`
+	ScriptsEnabled bool     `json:"scriptsEnabled"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Description    string   `json:"description"`
+	HasSettings    bool     `json:"hasSettings"`
+	Error          string   `json:"error,omitempty"`
 }
 
 type publicTheme struct {
+	bundle                 themeBundle
+	readerOrigin           string
 	menus                  []menuLocation
 	postFields, pageFields contentFields
 	info                   publicThemeInfo
@@ -103,6 +109,8 @@ type themePage struct {
 	UpdatedAt time.Time      `json:"updatedAt"`
 }
 type themeData struct {
+	Media                  map[string]string
+	Isolated               bool
 	View                   string
 	Menus                  map[string][]themeMenuItem
 	PrimaryBound           bool
@@ -341,7 +349,11 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 		return theme, err
 	}
 	theme.tmpl = tmpl
-	return a.bindThemeSettings(theme, root)
+	theme, err = a.bindThemeSettings(theme, root)
+	if err == nil {
+		err = a.loadBundle(root, &theme, manifest, data)
+	}
+	return theme, err
 }
 
 // Never execute the external theme's parsed prototype. Both validation and
@@ -361,6 +373,7 @@ func (t publicTheme) withQuery(q *PublicQuery) (publicTheme, error) {
 
 func (t publicTheme) execute(view string, data themeData) ([]byte, error) {
 	data.Options = t.options
+	data.Media = t.mediaFor(data.View)
 	var out bytes.Buffer
 	name := view
 	if t.info.ID != defaultPublicTheme {
@@ -466,14 +479,20 @@ func (t publicTheme) validate() error {
 	return nil
 }
 
-func themeAssetType(name string) string {
+func validAssetPath(name string) bool {
 	if !fs.ValidPath(name) || !themeAssetPath.MatchString(name) {
-		return ""
+		return false
 	}
 	for _, part := range strings.Split(name, "/") {
 		if strings.HasPrefix(part, ".") {
-			return ""
+			return false
 		}
+	}
+	return true
+}
+func themeAssetType(name string) string {
+	if !validAssetPath(name) {
+		return ""
 	}
 	return themeAssetTypes[strings.ToLower(path.Ext(name))]
 }
@@ -558,7 +577,7 @@ func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	previews := a.publicQuery().previewTargets()
-	respond(w, map[string]any{"active": active, "effective": effective, "themes": list, "previews": previews})
+	respond(w, map[string]any{"publicOrigin": a.origins.public, "active": active, "effective": effective, "themes": list, "previews": previews})
 }
 
 func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
@@ -585,6 +604,10 @@ func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 	t, err := a.loadPublicTheme(r.PathValue("id"))
+	if readerRequest(r) && (err != nil || !t.info.ScriptsEnabled || t.validate() != nil) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
@@ -594,17 +617,12 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)
-	params, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || (len(params) != 0 && (len(params) != 1 || len(params["path"]) != 1)) {
-		fail(w, 400, "无效的预览参数")
+	u, err := previewTarget(r)
+	if err != nil {
+		fail(w, 400, err.Error())
 		return
 	}
-	target := params.Get("path")
-	if target == "" {
-		target = "/"
-	}
-	u, err := url.ParseRequestURI(target)
-	if err != nil || u.IsAbs() || u.Host != "" || u.RawPath != "" || strings.HasPrefix(target, "//") || strings.Contains(target, "#") {
+	if u == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -625,15 +643,22 @@ func (a *App) publicThemeFor(id string) publicTheme {
 	return builtinPublicTheme
 }
 
-func (a *App) themeForRequest(q *PublicQuery, preview *publicTheme) publicTheme {
+func (a *App) themeForRequest(r *http.Request, q *PublicQuery, preview *publicTheme) publicTheme {
+	var t publicTheme
 	if preview != nil {
-		return *preview
+		t = *preview
+	} else {
+		t = a.publicThemeFor(q.blog.PublicTheme)
 	}
-	return a.publicThemeFor(q.blog.PublicTheme)
+	if readerRequest(r) {
+		t.readerOrigin = a.origins.public
+	}
+	return t
 }
 
 func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool, q *PublicQuery) {
 	data.View = view
+	data.Isolated = t.readerOrigin != ""
 	// Missing optional layouts use built-in markup but keep the currently
 	// selected theme's menu bindings, never another theme's saved menu.
 	t.bindNavigation(&data, q)
@@ -654,7 +679,7 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 		body, err = t.execute(entry, data)
 	}
 	if err != nil {
-		if preview {
+		if preview && !data.Isolated {
 			fail(w, 400, fmt.Sprintf("主题预览失败：%v", err))
 		} else {
 			fail(w, 500, "页面渲染失败")
@@ -664,6 +689,7 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 	if preview || t.info.ID != defaultPublicTheme {
 		w.Header().Set("Content-Security-Policy", externalThemeCSP)
 	}
+	body = t.enhance(w, body, view, preview)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if view == "404" {
 		w.WriteHeader(http.StatusNotFound)

@@ -225,10 +225,21 @@ func (a *App) updateStandalonePage(w http.ResponseWriter, r *http.Request) {
 	if !a.pageFieldsInput(w, theme, &input) {
 		return
 	}
-	// Preserve older pages even if their template was disabled or removed.
-	if previous := a.publications.Page(r.PathValue("slug")); previous != nil && previous.Template != input.Template && !theme.acceptsPageTemplate(input.Template) {
-		fail(w, http.StatusBadRequest, "当前主题不提供该页面模板")
-		return
+	// Keep the original template ID and its undeclared values when the
+	// template is temporarily unavailable. Only visible fields are editable.
+	if !theme.acceptsPageTemplate(input.Template) {
+		previous := a.publications.Page(r.PathValue("slug"))
+		if previous == nil || previous.Template != input.Template {
+			fail(w, http.StatusBadRequest, "当前主题不提供该页面模板")
+			return
+		}
+		if input.Fields != nil {
+			for id, value := range previous.ThemeFields[input.FieldTheme] {
+				if _, visible := input.Fields[id]; !visible {
+					input.Fields[id] = value
+				}
+			}
+		}
 	}
 	page, err := a.publications.UpdatePage(r.PathValue("slug"), input, req.Revision)
 	if err != nil {
@@ -300,21 +311,36 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	preview := struct {
 		*markdown.Result
 		SandboxHTML string `json:"sandboxHTML,omitempty"`
+		FullPage    bool   `json:"fullPage,omitempty"`
 		Warning     string `json:"templateWarning,omitempty"`
 	}{Result: rendered}
 	if input.Template != "" && !found {
 		preview.Warning = "当前主题不提供这个模板，已使用普通 Markdown 预览。"
-	} else if item.fragment != "" {
+	} else if item.entry != "" {
 		// Metadata is still allowed to be incomplete while editing a draft.
 		page := publication.BlogPage{Title: input.Title, Slug: input.Slug, Template: input.Template, ThemeFields: map[string]map[string]any{theme.info.ID: input.Fields}}
 		bound, err := theme.withQuery(q)
-		var fragment template.HTML
+		data := theme.pageThemeData(q.blog, page, rendered)
+		data.View = "page"
+		theme.bindNavigation(&data, q)
 		if err == nil {
-			fragment, err = bound.executePageFragment(item, theme.pageThemeData(q.blog, page, rendered))
+			err = q.populatePage(&data, item, "")
 		}
-		if err == nil {
-			preview.SandboxHTML = themeFragmentPreview(item, fragment)
-		} else {
+		if err == nil && item.Layout == "full" {
+			var full []byte
+			full, err = bound.execute("page", data)
+			if err == nil {
+				preview.SandboxHTML = string(full)
+				preview.FullPage = true
+			}
+		} else if err == nil {
+			var fragment template.HTML
+			fragment, err = bound.executePageFragment(item, data)
+			if err == nil {
+				preview.SandboxHTML = themeFragmentPreview(item, fragment)
+			}
+		}
+		if err != nil {
 			preview.Warning = "页面模板预览失败，已显示安全的 Markdown 预览。"
 		}
 	}
@@ -462,11 +488,8 @@ func (a *App) themeRoutes(mux *http.ServeMux) {
 }
 
 func (a *App) publicRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", a.publicIndex)
-	mux.HandleFunc("GET /posts/{id}", a.publicPost)
-	mux.HandleFunc("GET "+archivePath, a.publicArchive)
+	mux.HandleFunc("/", a.publicView)
 	a.publicAPIRoutes(mux)
-	mux.HandleFunc("GET /pages/{slug}", a.publicStandalone)
 	mux.HandleFunc("GET /site-media/{blob}", a.publicSiteMedia)
 	mux.HandleFunc("GET /media/{id}/{blob}", a.publicAsset)
 	mux.HandleFunc("GET /blog.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "blog.css") })
@@ -485,35 +508,11 @@ func (a *App) publicRoutes(mux *http.ServeMux) {
 	})
 }
 
-func (a *App) publicIndex(w http.ResponseWriter, r *http.Request) {
-	a.renderPostList(w, "/", r.URL.RawQuery, nil)
-}
-
 func (a *App) publicBlog() *publication.Blog {
 	if a.publications == nil {
 		return publication.DefaultBlog()
 	}
 	return a.publications.Blog()
-}
-
-func (a *App) publicPost(w http.ResponseWriter, r *http.Request) {
-	a.renderPublicPost(w, r.PathValue("id"), nil)
-}
-
-func (a *App) renderPublicPost(w http.ResponseWriter, id string, preview *publicTheme) {
-	q := a.publicQuery()
-	theme := a.themeForRequest(q, preview)
-	q.postFields = theme.postFields
-	data, err := q.postData(id)
-	if errors.Is(err, fs.ErrNotExist) {
-		http.Error(w, "404 page not found", 404)
-		return
-	}
-	if err != nil {
-		fail(w, 500, "文章渲染失败")
-		return
-	}
-	writeThemedPage(w, "post", data, theme, preview != nil, q)
 }
 
 func (q *PublicQuery) postData(id string) (themeData, error) {
@@ -542,8 +541,6 @@ func (q *PublicQuery) postData(id string) (themeData, error) {
 	return data, nil
 }
 
-// publicStandalone renders a page that lives with the blog configuration rather
-// than in the vault. Links resolve against currently published articles only.
 // publishedNotes indexes enabled articles by vault-relative path.
 func publishedNotes(articles map[string]*publication.Article) map[string]*vault.Entry {
 	entries := make(map[string]*vault.Entry, len(articles))
@@ -633,25 +630,6 @@ func renderStandalone(source string, articles map[string]*publication.Article, f
 		return tag
 	})
 	return rendered, nil
-}
-
-func (a *App) publicStandalone(w http.ResponseWriter, r *http.Request) {
-	a.renderPublicStandalone(w, r.PathValue("slug"), nil)
-}
-
-func (a *App) renderPublicStandalone(w http.ResponseWriter, slug string, preview *publicTheme) {
-	q := a.publicQuery()
-	theme := a.themeForRequest(q, preview)
-	data, err := q.pageData(slug, theme)
-	if errors.Is(err, fs.ErrNotExist) {
-		http.Error(w, "404 page not found", 404)
-		return
-	}
-	if err != nil {
-		fail(w, 500, "页面渲染失败")
-		return
-	}
-	writeThemedPage(w, "page", data, theme, preview != nil, q)
 }
 
 func (q *PublicQuery) pageData(slug string, theme publicTheme) (themeData, error) {

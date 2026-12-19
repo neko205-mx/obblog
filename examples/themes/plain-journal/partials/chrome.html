@@ -1,3 +1,8 @@
+{{define "menu-items"}}{{range .}}
+  {{if .Children}}<details class="nav-branch"><summary>{{.Title}}</summary><div>
+    <a href="{{.URL}}">{{.Title}}</a>{{template "menu-items" .Children}}
+  </div></details>{{else}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
+{{end}}{{end}}
 {{define "journal-head"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,8 +16,8 @@
   <div class="journal-wrap journal-bar">
     <a class="journal-name" href="/">{{.Site.Title}}</a>
     <nav class="journal-nav" aria-label="站点导航">
-      {{range .Site.Navigation}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
-      <a href="{{.Site.ArchiveURL}}">归档</a>
+      {{template "menu-items" .Menus.primary}}
+      {{if not .PrimaryBound}}<a href="{{.Site.ArchiveURL}}">归档</a>{{end}}
     </nav>
   </div>
 </header>
@@ -35,6 +40,7 @@
 {{define "journal-footer"}}
 <footer class="journal-wrap journal-footer">
   <span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span>
+  {{with .Menus.footer}}<nav class="journal-nav" aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}
   <a href="#journal-top">回到顶部 ↑</a>
 </footer>
 {{end}}

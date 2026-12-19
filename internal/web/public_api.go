@@ -7,6 +7,7 @@ import (
 )
 
 func (a *App) publicAPIRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/menus/{id}", a.publicMenu)
 	mux.HandleFunc("GET /api/posts", a.publicListAPI)
 	mux.HandleFunc("GET /api/archives", a.publicListAPI)
 	mux.HandleFunc("GET /api/posts/{id}", a.publicDetailAPI)

@@ -1,7 +1,7 @@
 import { isSiteImage, openSiteMedia } from "./site-media.mjs";
 
 const encoder = new TextEncoder();
-const previewLabels = { home: "首页", post: "文章", page: "独立页", archive: "归档" };
+const previewLabels = { home: "首页", post: "文章", page: "独立页", archive: "归档", category: "分类", tag: "标签", search: "搜索", author: "作者", notFound: "404 页面" };
 
 // Project in declaration order so object key ordering doesn't mark a draft dirty.
 // Copy every repeater row, including defaults: neither belongs to the draft.
@@ -274,9 +274,14 @@ export function initThemeSettings({ $, el, request, onChange }) {
       $("theme-settings-title").textContent = `主题设置 · ${theme.name || theme.id}`;
       previewPath.replaceChildren();
       for (const [key, label] of Object.entries(previewLabels)) {
-        if (!paths[key]) continue;
+        if (!paths[key] || (key === "page" && paths.pages?.length)) continue;
         const option = el("option", "", label);
         option.value = paths[key];
+        previewPath.append(option);
+      }
+      for (const { title, url } of paths.pages || []) {
+        const option = el("option", "", `独立页 · ${title}`);
+        option.value = url;
         previewPath.append(option);
       }
       previewPath.value = paths.home;

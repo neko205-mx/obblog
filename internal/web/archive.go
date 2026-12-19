@@ -3,7 +3,6 @@ package web
 import (
 	"cmp"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -147,10 +146,6 @@ func (archive *archiveData) group(result postResult) {
 	}
 }
 
-func (a *App) publicArchive(w http.ResponseWriter, r *http.Request) {
-	a.renderPostList(w, archivePath, r.URL.RawQuery, nil)
-}
-
 func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *publicTheme) {
 	f, err := parsePostQuery(raw)
 	if err != nil {
@@ -159,6 +154,10 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 	}
 	q := a.publicQuery()
 	theme := a.themeForRequest(q, preview)
+	if path == "/author" && q.blog.Author == "" {
+		writeThemedPage(w, "404", newThemeData(q.blog), theme, preview != nil, q)
+		return
+	}
 	q.postFields = theme.postFields
 	result, err := q.list(f, maxPostLimit)
 	if err != nil {
@@ -169,21 +168,29 @@ func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *p
 	data := newThemeData(q.blog)
 	data.Posts = result.Items
 	data.Pagination = f.pagination(path, result.Total)
-	if path == archivePath {
-		view = "archive"
+	if path != "/" {
 		archive := q.archive(f)
+		switch {
+		case path == "/author":
+			view = "author"
+			archive.Title = q.blog.Author
+		case f.Query != "":
+			view = "search"
+			archive.Title = "搜索：" + f.Query
+		case f.Category != "":
+			view = "category"
+			archive.Title = "分类：" + f.Category
+		case f.Tag != "":
+			view = "tag"
+			archive.Title = "标签：" + f.Tag
+		default:
+			view = "archive"
+		}
 		archive.group(result)
 		data.Archive = &archive
 	}
 	if preview != nil {
-		wrap := func(target string) string {
-			if target == "" {
-				return ""
-			}
-			return "/admin/theme-preview/" + preview.info.ID + "?path=" + url.QueryEscape(target)
-		}
-		data.Pagination.PrevURL = wrap(data.Pagination.PrevURL)
-		data.Pagination.NextURL = wrap(data.Pagination.NextURL)
+		data.Pagination.wrapPreview(preview.info.ID)
 	}
 	writeThemedPage(w, view, data, theme, preview != nil, q)
 }

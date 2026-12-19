@@ -21,37 +21,43 @@ const (
 	friendLinksFormat = "friend-links"
 )
 
-// A template is a starter document plus an optional public layout fragment.
+// A template supplies a starter document and either a fragment or a full page.
 // Only values safe to copy into the page editor are serialized to clients.
 type pageTemplate struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-	Title       string `json:"title"`
-	Slug        string `json:"slug"`
-	Source      string `json:"source"`
-	Format      string `json:"format"`
-	fragment    string
-	style       string
+	Layout       string        `json:"layout"`
+	Fields       contentFields `json:"fields,omitempty"`
+	postsPerPage int
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	Description  string `json:"description"`
+	Title        string `json:"title"`
+	Slug         string `json:"slug"`
+	Source       string `json:"source"`
+	Format       string `json:"format"`
+	entry        string
+	style        string
 }
 
 type pageTemplateSpec struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-	Title       string `json:"title"`
-	Slug        string `json:"slug"`
-	Format      string `json:"format"`
-	Style       string `json:"style"`
+	Layout       string        `json:"layout"`
+	Fields       contentFields `json:"fields"`
+	PostsPerPage int           `json:"postsPerPage"`
+	ID           string        `json:"id"`
+	Label        string        `json:"label"`
+	Description  string        `json:"description"`
+	Title        string        `json:"title"`
+	Slug         string        `json:"slug"`
+	Format       string        `json:"format"`
+	Style        string        `json:"style"`
 }
 
 var friendsPageTemplate = pageTemplate{
-	ID: friendsTemplateID, Label: "友情链接", Description: "从 Markdown 链接生成带头像和简介的响应式卡片。",
+	ID: friendsTemplateID, Layout: "fragment", Label: "友情链接", Description: "从 Markdown 链接生成带头像和简介的响应式卡片。",
 	Title: "友情链接", Slug: "friends", Format: friendLinksFormat,
 	Source: "欢迎访问这些站点。\n\n- [示例博客](https://example.com/ \"这里填写一句简介\")\n- [另一站点](https://example.org/) — 简介写在链接后\n",
 }
 
-func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, tmpl *template.Template) ([]pageTemplate, error) {
+func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, common contentFields, tmpl *template.Template) ([]pageTemplate, error) {
 	if len(specs) > 16 {
 		return nil, errors.New("一个主题最多可注册 16 个页面模板")
 	}
@@ -59,8 +65,18 @@ func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, 
 	var result []pageTemplate
 	for _, spec := range specs {
 		item := pageTemplate{
+			Layout: spec.Layout, Fields: spec.Fields, postsPerPage: spec.PostsPerPage,
 			ID: themeID + "/" + spec.ID, Label: strings.TrimSpace(spec.Label), Description: strings.TrimSpace(spec.Description),
 			Title: strings.TrimSpace(spec.Title), Slug: spec.Slug, Format: spec.Format,
+		}
+		if item.Layout == "" {
+			item.Layout = "fragment"
+		}
+		if (item.Layout != "fragment" && item.Layout != "full") || item.postsPerPage < 0 || item.postsPerPage > maxPostLimit {
+			return nil, fmt.Errorf("页面模板 %q 的 layout 或 postsPerPage 无效", spec.ID)
+		}
+		if err := combineFields(common, item.Fields).validate(false); err != nil {
+			return nil, fmt.Errorf("页面模板 %q: %w", spec.ID, err)
 		}
 		if item.Title == "" {
 			item.Title = item.Label
@@ -89,12 +105,12 @@ func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, 
 			item.style = "/theme-assets/" + themeID + "/" + spec.Style
 		}
 		base := "page-templates/" + spec.ID
-		item.fragment = base + ".html"
-		raw, err := readThemeFile(root, item.fragment, 128<<10)
+		item.entry = base + ".html"
+		raw, err := readThemeFile(root, item.entry, 128<<10)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tmpl.New(item.fragment).Parse(string(raw)); err != nil {
+		if _, err := tmpl.New(item.entry).Parse(string(raw)); err != nil {
 			return nil, err
 		}
 		if _, err := root.Lstat(base + ".md"); err == nil {
@@ -142,11 +158,53 @@ func (t publicTheme) acceptsPageTemplate(id string) bool {
 	return ok
 }
 
+func combineFields(common, local contentFields) contentFields {
+	return append(append(contentFields(nil), common...), local...)
+}
+
+func (t publicTheme) fieldsFor(id string) contentFields {
+	if item, ok := t.pageTemplate(id); ok && len(item.Fields) > 0 {
+		return combineFields(t.pageFields, item.Fields)
+	}
+	return t.pageFields
+}
+
+// A declared feed is a bounded chronological query, not a new public route.
+func (q *PublicQuery) populatePage(data *themeData, item pageTemplate, raw string) error {
+	if item.postsPerPage == 0 {
+		if raw != "" {
+			return errors.New("此独立页不支持分页")
+		}
+		return nil
+	}
+	f, err := parsePostQuery(raw, "page")
+	if err != nil {
+		return err
+	}
+	f.Limit = item.postsPerPage
+	f.recent = true
+	result, err := q.templateList(f)
+	if err != nil {
+		return err
+	}
+	data.Posts = result.Items
+	// Only the page number belongs in the link; page size is a template setting.
+	data.Pagination = result.pagination
+	advance := func(n int) string { return (postQuery{}).link(data.Page.URL, n) }
+	if data.Pagination.PrevURL != "" {
+		data.Pagination.PrevURL = advance(f.Page - 1)
+	}
+	if data.Pagination.NextURL != "" {
+		data.Pagination.NextURL = advance(f.Page + 1)
+	}
+	return nil
+}
+
 func (t publicTheme) executePageFragment(item pageTemplate, data themeData) (template.HTML, error) {
 	// The editor can preview a fragment without executing the outer page.
 	data.Options = t.options
 	var body bytes.Buffer
-	if err := t.tmpl.ExecuteTemplate(&body, item.fragment, data); err != nil {
+	if err := t.tmpl.ExecuteTemplate(&body, item.entry, data); err != nil {
 		return "", err
 	}
 	if len(bytes.TrimSpace(body.Bytes())) == 0 {

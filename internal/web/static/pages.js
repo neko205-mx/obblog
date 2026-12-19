@@ -10,7 +10,7 @@ export function initPages({ request, toast, profileReady }) {
   let saved, fieldTheme, fieldValues, fieldBaseline;
   const fieldsBox = $("page-fields");
   function showFields(page) {
-    const fields = catalog?.pageFields || [];
+    const fields = [...(catalog?.pageFields || []), ...(findTemplate(page.template)?.fields || [])];
     if (page.fieldTheme && page.fieldTheme !== catalog?.fieldTheme) throw new Error("主题已变更，请重新打开页面");
     fieldTheme = fields.length ? catalog.fieldTheme : "";
     fieldValues = Object.fromEntries(fields.map(f => [f.id, page.fields?.[f.id] ?? f.default]));

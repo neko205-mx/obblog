@@ -18,6 +18,7 @@
     <p id="settings-notice" class="settings-error" role="alert" hidden></p>
     <nav class="settings-tabs" aria-label="设置分区" role="tablist">
       <a id="tab-appearance" href="?tab=appearance" role="tab" aria-controls="settings-appearance" aria-selected="true">外观</a>
+      <a id="tab-menus" href="?tab=menus" role="tab" aria-controls="settings-menus" aria-selected="false" tabindex="-1">导航菜单</a>
       <a id="tab-general" href="?tab=general" role="tab" aria-controls="settings-general" aria-selected="false" tabindex="-1">常规</a>
       <a id="tab-blog" href="?tab=blog" role="tab" aria-controls="settings-blog" aria-selected="false" tabindex="-1">博客</a>
       <a id="tab-git" href="?tab=git" role="tab" aria-controls="settings-git" aria-selected="false" tabindex="-1">Git 管理</a>
@@ -59,6 +60,13 @@
           <button type="button" id="blog-template-enable" class="save-button" disabled>启用主题</button>
           <button type="button" id="blog-template-retry" hidden>重新读取</button>
         </div>
+        <div id="blog-template-more" class="preview-paths" hidden>
+          <label for="blog-template-view">更多预览</label>
+          <select id="blog-template-view"></select>
+          <input id="blog-template-path" aria-label="预览站内路径" autocomplete="off" spellcheck="false" placeholder="/archives?page=2" aria-describedby="blog-template-path-error">
+          <a id="blog-template-preview-path" target="_blank" rel="noopener noreferrer">预览路径 ↗</a>
+          <p id="blog-template-path-error" class="field-note" role="alert" hidden></p>
+        </div>
         <section id="theme-settings" class="settings-section" aria-labelledby="theme-settings-title" hidden>
           <div class="section-heading">
             <h4 id="theme-settings-title" tabindex="-1">主题设置</h4>
@@ -81,6 +89,44 @@
           <div id="theme-settings-output"></div>
         </section>
       </section>
+    </section>
+    <section class="settings-panel" id="settings-menus" role="tabpanel" aria-labelledby="tab-menus" hidden>
+      <div class="section-heading">
+        <h2>导航菜单</h2>
+        <span id="menus-state" class="mode-badge" role="status"></span>
+      </div>
+      <p class="field-note">菜单由站点保存，切换主题后仍可使用。可建立 16 个菜单，每个菜单最多 64 项、3 层。</p>
+      <fieldset id="menus-editor" aria-label="编辑站点菜单" hidden>
+        <div class="menu-toolbar">
+          <label for="menus-select">编辑菜单</label>
+          <select id="menus-select"></select>
+          <button type="button" id="menus-new">新建菜单</button>
+        </div>
+        <p id="menus-empty" class="field-note">还没有菜单。新建后添加链接，再绑定到主题位置。</p>
+        <div id="menu-details" hidden>
+          <div class="menu-toolbar">
+            <label for="menu-name">菜单名称</label>
+            <input id="menu-name" autocomplete="off" maxlength="120" required>
+            <button type="button" id="menu-remove">删除菜单</button>
+          </div>
+          <section class="settings-section" aria-labelledby="menu-items-title">
+            <div class="section-heading"><h3 id="menu-items-title">菜单项</h3><span id="menu-count" class="field-note"></span></div>
+            <p class="field-note">缩进到上一项下，或提升到父项后。移动时包含所有子项；标题和菜单名最多 120 字节。</p>
+            <p id="menu-empty" class="field-note">当前菜单还没有链接。</p>
+            <div id="menu-items"></div>
+            <button type="button" id="menu-add-item">添加菜单项</button>
+          </section>
+        </div>
+        <section class="settings-section" aria-labelledby="menu-bindings-title">
+          <div class="section-heading"><h3 id="menu-bindings-title">位置绑定</h3><span>生效主题：<code id="menus-theme"></code></span></div>
+          <div id="menu-bindings"></div>
+        </section>
+      </fieldset>
+      <p class="settings-error" id="menus-error" role="alert" hidden></p>
+      <div class="settings-actions">
+        <button type="button" id="menus-save" class="save-button" disabled>保存所有菜单与绑定</button>
+        <button type="button" id="menus-reload">重新读取</button>
+      </div>
     </section>
     <section class="settings-panel" id="settings-general" role="tabpanel" aria-labelledby="tab-general" hidden>
       <div class="section-heading"><h2>常规</h2><span id="prefs-state" class="mode-badge" role="status"></span></div>

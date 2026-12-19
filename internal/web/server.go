@@ -108,6 +108,8 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("POST /api/blog", a.saveBlogSettings)
 	private.HandleFunc("GET /api/site-media", a.listSiteMedia)
 	private.HandleFunc("POST /api/site-media", a.uploadSiteMedia)
+	private.HandleFunc("GET /api/menus", a.menuSettings)
+	private.HandleFunc("PUT /api/menus", a.menuSettings)
 	private.HandleFunc("GET /api/themes", a.themeStatus)
 	private.HandleFunc("POST /api/themes", a.activateTheme)
 	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
@@ -159,7 +161,7 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/settings", a.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.static(w, r, "settings.html")
 	})))
-	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
+	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "menus.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
 		mux.HandleFunc("GET /admin/"+file, func(w http.ResponseWriter, r *http.Request) {
 			if !a.authenticated(r) {
 				fail(w, http.StatusUnauthorized, "请先登录后台")

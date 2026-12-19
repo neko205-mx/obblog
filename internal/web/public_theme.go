@@ -37,6 +37,7 @@ var themeViews = []string{"index", "post", "page"}
 const themeAPIVersion = 2
 
 type themeManifest struct {
+	Menus         []menuLocation     `json:"menus"`
 	PostFields    contentFields      `json:"postFields"`
 	PageFields    contentFields      `json:"pageFields"`
 	Name          string             `json:"name"`
@@ -57,6 +58,7 @@ type publicThemeInfo struct {
 }
 
 type publicTheme struct {
+	menus                  []menuLocation
 	postFields, pageFields contentFields
 	info                   publicThemeInfo
 	tmpl                   *template.Template
@@ -101,6 +103,10 @@ type themePage struct {
 	UpdatedAt time.Time      `json:"updatedAt"`
 }
 type themeData struct {
+	View                   string
+	Menus                  map[string][]themeMenuItem
+	PrimaryBound           bool
+	PageStyles             template.HTML
 	Pagination             pagination
 	PreviousPost, NextPost *themePost
 	Options                map[string]any
@@ -136,6 +142,7 @@ func newThemeData(blog *publication.Blog) themeData {
 func themeFunctions(id string) template.FuncMap {
 	return template.FuncMap{
 		"date":    func(t time.Time) string { return t.In(blogTimeZone).Format("2006-01-02") },
+		"month":   func(t time.Time) string { return t.In(blogTimeZone).Format("2006-01") },
 		"isoDate": func(t time.Time) string { return t.Format(time.RFC3339) },
 		"asset": func(name string) (string, error) {
 			if themeAssetType(name) == "" {
@@ -158,6 +165,7 @@ var builtinPublicTheme = func() publicTheme {
 		panic(err)
 	}
 	t := publicTheme{
+		menus:  []menuLocation{{ID: "primary", Label: "顶部导航"}, {ID: "footer", Label: "页脚导航"}},
 		info:   publicThemeInfo{ID: defaultPublicTheme, Name: "OB Journal", Version: "2", Description: "内置默认主题", HasSettings: true},
 		tmpl:   template.Must(template.New("public").Funcs(themeFunctions(defaultPublicTheme)).Option("missingkey=error").ParseFS(assets, "static/public.html")),
 		schema: schema,
@@ -255,6 +263,10 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 	if manifest.APIVersion != themeAPIVersion {
 		return theme, fmt.Errorf("不支持的主题模板接口版本 %d，仅接受版本 %d", manifest.APIVersion, themeAPIVersion)
 	}
+	theme.menus = manifest.Menus
+	if err := validateMenuLocations(theme.menus); err != nil {
+		return theme, err
+	}
 	theme.postFields, theme.pageFields = manifest.PostFields, manifest.PageFields
 	if err := theme.postFields.validate(true); err != nil {
 		return theme, err
@@ -298,7 +310,7 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 			if path.Ext(name) != ".html" {
 				continue
 			}
-			if name == "index.html" || name == "post.html" || name == "page.html" || name == "archive.html" {
+			if isViewFile(name) {
 				return theme, errors.New("partials 不可使用入口模板的文件名")
 			}
 			if err := parse("partials/" + name); err != nil {
@@ -313,14 +325,18 @@ func (a *App) loadPublicTheme(id string) (publicTheme, error) {
 			return theme, err
 		}
 	}
-	if _, err := root.Lstat("archive.html"); err == nil {
-		if err := parse("archive.html"); err != nil {
+	for _, view := range optionalThemeViews {
+		name := view + ".html"
+		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return theme, fmt.Errorf("无法读取 %s", name)
+		}
+		if err := parse(name); err != nil {
 			return theme, err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return theme, errors.New("无法读取 archive.html")
 	}
-	theme.pageTemplates, err = loadPageTemplates(root, id, manifest.PageTemplates, tmpl)
+	theme.pageTemplates, err = loadPageTemplates(root, id, manifest.PageTemplates, theme.pageFields, tmpl)
 	if err != nil {
 		return theme, err
 	}
@@ -352,16 +368,20 @@ func (t publicTheme) execute(view string, data themeData) ([]byte, error) {
 	}
 	if view == "page" && data.Page != nil {
 		if item, ok := t.pageTemplate(data.Page.Template); ok {
-			if item.fragment != "" {
-				fragment, err := t.executePageFragment(item, data)
-				if err != nil {
-					return nil, err
+			if item.Layout == "full" {
+				data.PageStyles = templateStyleLinks(item)
+				name = item.entry
+			} else {
+				if item.entry != "" {
+					fragment, err := t.executePageFragment(item, data)
+					if err != nil {
+						return nil, err
+					}
+					data.Content = fragment
 				}
-				data.Content = fragment
+				// Fragments do not own the surrounding document head.
+				data.Content = templateStyleLinks(item) + data.Content
 			}
-			// Rel=stylesheet is valid in the body, so a public theme need not
-			// opt into the card stylesheet or the fragment's optional CSS.
-			data.Content = templateStyleLinks(item) + data.Content
 		}
 	}
 	if err := t.tmpl.ExecuteTemplate(&out, name, data); err != nil {
@@ -383,7 +403,10 @@ func (t publicTheme) validate() error {
 	post := t.postFields.summary(article, nil)
 	data.Pagination = pagination{Page: 1, Limit: defaultPostLimit, Total: 1, TotalPages: 1}
 	trial := func(view string, fixture themeData) error {
-		bound, err := t.withQuery(newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0))
+		q := newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0)
+		fixture.View = view
+		t.bindNavigation(&fixture, q)
+		bound, err := t.withQuery(q)
 		if err != nil {
 			return err
 		}
@@ -409,18 +432,35 @@ func (t publicTheme) validate() error {
 		fixture := data
 		page := page
 		page.Template = item.ID
+		page.Fields = t.fieldsFor(item.ID).project(nil)
+		fixture.Posts = []themePost{post}
 		fixture.Page = &page
 		fixture.FriendLinks = []markdown.FriendLink{{Title: "示例博客", URL: "https://example.com/", Description: "示例简介", Initial: "示"}}
 		if err := trial("page", fixture); err != nil {
 			return fmt.Errorf("页面模板 %s: %w", item.ID, err)
 		}
 	}
-	if t.tmpl.Lookup("archive.html") != nil {
+	for _, view := range optionalThemeViews {
+		if t.tmpl.Lookup(view+".html") == nil {
+			continue
+		}
 		fixture := data
-		fixture.Posts = []themePost{post}
-		fixture.Archive = &archiveData{Title: "归档", Years: []archiveYear{{Year: "2024", Open: true, Posts: []themePost{post}}}, Matches: 1, Stats: archiveStats{Posts: 1}}
-		if err := trial("archive", fixture); err != nil {
-			return fmt.Errorf("archive.html: %w", err)
+		if view != "404" {
+			fixture.Posts = []themePost{post}
+			fixture.Archive = &archiveData{Title: "归档", Years: []archiveYear{{Year: "2024", Open: true, Posts: fixture.Posts}}, Matches: 1, Stats: archiveStats{Posts: 1}}
+			switch view {
+			case "tag":
+				fixture.Archive.Tag = "示例标签"
+			case "category":
+				fixture.Archive.Category = "示例分类"
+			case "search":
+				fixture.Archive.Query = "示例"
+			case "author":
+				fixture.Site.Author = "示例作者"
+			}
+		}
+		if err := trial(view, fixture); err != nil {
+			return fmt.Errorf("%s.html: %w", view, err)
 		}
 	}
 	return nil
@@ -517,14 +557,7 @@ func (a *App) themeStatus(w http.ResponseWriter, r *http.Request) {
 			list = append(list, publicThemeInfo{ID: active, Name: active, Error: "主题目录已移除"})
 		}
 	}
-	previews := map[string]string{}
-	q := a.publicQuery()
-	if len(q.posts) > 0 {
-		previews["post"] = publication.URL(q.posts[0].ID)
-	}
-	if pages := q.blog.Pages; len(pages) > 0 {
-		previews["page"] = publication.PageURL(pages[0].Slug)
-	}
+	previews := a.publicQuery().previewTargets()
 	respond(w, map[string]any{"active": active, "effective": effective, "themes": list, "previews": previews})
 }
 
@@ -561,38 +594,21 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)
-	target := r.URL.Query().Get("path")
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || (len(params) != 0 && (len(params) != 1 || len(params["path"]) != 1)) {
+		fail(w, 400, "无效的预览参数")
+		return
+	}
+	target := params.Get("path")
 	if target == "" {
 		target = "/"
 	}
 	u, err := url.ParseRequestURI(target)
-	if err != nil || u.IsAbs() || u.Host != "" || u.RawPath != "" || strings.HasPrefix(target, "//") {
+	if err != nil || u.IsAbs() || u.Host != "" || u.RawPath != "" || strings.HasPrefix(target, "//") || strings.Contains(target, "#") {
 		http.NotFound(w, r)
 		return
 	}
-	if u.Path == "/" || u.Path == archivePath {
-		a.renderPostList(w, u.Path, u.RawQuery, &t)
-		return
-	}
-	if u.RawQuery != "" {
-		http.NotFound(w, r)
-		return
-	}
-	target = u.Path
-	kind, value, ok := strings.Cut(strings.TrimPrefix(target, "/"), "/")
-	if !ok || !strings.HasPrefix(target, "/") || value == "" || strings.Contains(value, "/") {
-		http.NotFound(w, r)
-		return
-	}
-	if kind == "posts" {
-		a.renderPublicPost(w, value, &t)
-		return
-	}
-	if kind == "pages" {
-		a.renderPublicStandalone(w, value, &t)
-		return
-	}
-	http.NotFound(w, r)
+	a.serveView(w, r, u, &t)
 }
 
 func (a *App) effectivePublicTheme() publicTheme {
@@ -617,23 +633,25 @@ func (a *App) themeForRequest(q *PublicQuery, preview *publicTheme) publicTheme 
 }
 
 func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publicTheme, preview bool, q *PublicQuery) {
-	if view == "archive" && t.info.ID != defaultPublicTheme && t.tmpl.Lookup("archive.html") == nil {
-		t = builtinPublicTheme
-	}
+	data.View = view
+	// Missing optional layouts use built-in markup but keep the currently
+	// selected theme's menu bindings, never another theme's saved menu.
+	t.bindNavigation(&data, q)
+	t, entry := t.resolveView(view)
 	bound, err := t.withQuery(q)
 	var body []byte
 	if err == nil {
-		body, err = bound.execute(view, data)
+		body, err = bound.execute(entry, data)
 	}
 	if err != nil && !preview && t.info.ID != defaultPublicTheme {
 		// data still contains only safe Markdown, not untrusted theme markup.
-		t = builtinPublicTheme
+		t, entry = builtinPublicTheme.resolveView(view)
 		if data.Page != nil {
 			page := *data.Page
 			page.Fields = t.pageFields.project(nil)
 			data.Page = &page
 		}
-		body, err = t.execute(view, data)
+		body, err = t.execute(entry, data)
 	}
 	if err != nil {
 		if preview {
@@ -647,6 +665,9 @@ func writeThemedPage(w http.ResponseWriter, view string, data themeData, t publi
 		w.Header().Set("Content-Security-Policy", externalThemeCSP)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if view == "404" {
+		w.WriteHeader(http.StatusNotFound)
+	}
 	_, _ = w.Write(body)
 }
 

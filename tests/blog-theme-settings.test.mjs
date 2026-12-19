@@ -13,7 +13,7 @@ const themes = [
   { id: "broken", name: "Broken", error: "模板有误" },
 ];
 
-function setup(request) {
+function setup(request, menus = { beginThemeChange: () => true, endThemeChange() {} }) {
   const nodes = new Map();
   const element = () => ({
     textContent: "", value: "", hidden: true, disabled: false, children: [],
@@ -31,7 +31,7 @@ function setup(request) {
     return nodes.get(id);
   };
   const load = runInNewContext(`${code}\nloadBlogThemes`, {
-    $: get, URLSearchParams, request, initThemeSettings,
+    $: get, URLSearchParams, request, initThemeSettings, menus,
     alertAt(id, text = "") { Object.assign(get(id), { textContent: text, hidden: !text }); },
     el(tag, className, textContent) { return { ...element(), tag, className, textContent }; },
   });
@@ -107,6 +107,69 @@ test("list errors are retryable and failed activation keeps the active theme and
   assert.equal(ui.get("select").value, "journal");
   assert.equal(ui.get("status").textContent, "当前主题：默认");
   assert.equal(ui.get("enable").disabled, false);
+});
+
+test("saved previews use the selected theme endpoint for all new views and arbitrary page links", async () => {
+  const previews = {
+    page: "/pages/intro", category: "/archives?category=技术", tag: "/archives?tag=Go", search: "/archives?q=search", author: "/author", notFound: "/404",
+    pages: [{ title: "Intro", url: "/pages/intro" }, { title: "<script>links</script>", url: "/pages/all" }],
+  };
+  const ui = setup(async () => ({ active: "default", effective: "default", themes, previews }));
+  await ui.load();
+  ui.choose("journal");
+  const view = ui.get("view"), path = ui.get("path"), link = ui.get("preview-path");
+  const valid = target => {
+    const url = new URL(link.href, "https://site.example/");
+    assert.equal(url.pathname, "/admin/theme-preview/journal");
+    assert.deepEqual([...url.searchParams], [["path", target]]);
+  };
+  for (const target of [previews.category, previews.tag, previews.search, previews.author, previews.notFound, ...previews.pages.map(p => p.url)]) {
+    assert.ok(view.children.some(child => child.value === target));
+    view.value = target;
+    view.onchange();
+    valid(target);
+  }
+  path.value = "/archives?q=Go%20中文&limit=3&page=2";
+  path.oninput();
+  valid(path.value);
+  for (const value of ["/admin/", "/api/vault", "//example.org/", "https://example.org/", ""]) {
+    path.value = value;
+    path.oninput();
+    assert.equal(link.href, undefined);
+  }
+});
+
+test("theme change guard blocks unsaved menu loss, failed activation does not clear the menu draft", async () => {
+  const events = [];
+  let allow = false, succeed = false;
+  const ui = setup(async (_url, options) => {
+    if (options?.method === "POST") {
+      events.push("post");
+      if (!succeed) throw new Error("failure");
+    }
+    return { active: "default", effective: "default", themes };
+  }, { beginThemeChange: () => allow, endThemeChange: ok => events.push(ok) });
+  await ui.load();
+  ui.choose("journal");
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, []);
+  allow = true;
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["post", false]);
+  succeed = true;
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["post", false, "post", true]);
+});
+
+test("preview request accepts an actual 404 HTML response but not non-HTML errors", async () => {
+  const source = read("settings.js");
+  const handler = source.slice(source.indexOf("async function request("), source.indexOf("function el("));
+  const request = runInNewContext(`${handler}\nrequest`, { fetch: async url => url === "preview"
+    ? new Response("<h1>404</h1>", { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } })
+    : Response.json({ error: "not a preview" }, { status: 404 }) });
+  assert.equal(await request("preview", { html: true }), "<h1>404</h1>");
+  await assert.rejects(request("invalid", { html: true }), { status: 404 });
+  await assert.rejects(request("preview"), { status: 404 });
 });
 
 function editorFixture(t, handle) {

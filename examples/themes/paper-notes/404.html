@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head><title>404 · {{.Site.Title}}</title>{{template "paper-head" .}}</head>
+<body class="paper-notes" id="top">
+  {{template "paper-header" .}}
+  <main class="paper-wrap" id="content">
+    <section class="paper-card">
+      <h1>404 · 这页不在笔记里</h1>
+      <p>可以从<a href="{{.Site.ArchiveURL}}">归档</a>继续查找，或看看最近的文章。</p>
+      <ul>{{range recentPosts 3}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul>
+    </section>
+  </main>
+  {{template "paper-footer" .}}
+</body>
+</html>

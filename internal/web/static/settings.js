@@ -1,3 +1,4 @@
+import { initMenus } from "./menus.mjs";
 import { openSiteMedia } from "./site-media.mjs";
 import { initPages } from "./pages.js";
 import { initThemeSettings } from "./theme-settings.mjs";
@@ -11,9 +12,10 @@ async function request(url, { body, method = "GET", html = false } = {}) {
   const response = await fetch(url, { cache: "no-store", method,
     ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
-  if (html && response.ok) {
+  const isHTML = html && /^text\/html\b/i.test(response.headers.get("Content-Type"));
+  if (html && (response.ok || (response.status === 404 && isHTML))) {
     if (response.redirected) throw new Error("会话已过期，请重新登录");
-    if (!/^text\/html\b/i.test(response.headers.get("Content-Type"))) throw new Error("服务器未返回页面预览");
+    if (!isHTML) throw new Error("服务器未返回页面预览");
     return response.text();
   }
   const data = await response.json().catch(() => null);
@@ -64,7 +66,7 @@ $("settings-form").onsubmit = async (event) => {
   error();
   const input = { mode: mode(), vault: $("vault-path").value.trim(), repository: $("repository-url").value.trim(), branch: $("repository-branch").value.trim(), username: $("git-username").value.trim(), token: $("git-token").value.trim(), clearToken: $("clear-token").checked };
   if (input.mode === "clone" && !input.token && context.tokenConfigured && !input.clearToken) { error("更换仓库请重新填写 Token，公开仓库请勾选清除已保存 Token"); $("git-token").focus(); return; }
-  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
+  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || menus.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
   systemBusy = true;
   const controls = [...$("settings-form").querySelectorAll("input,button")].map((control) => [control, control.disabled]);
   controls.forEach(([control]) => { control.disabled = true; });
@@ -202,7 +204,7 @@ $("password-form").onsubmit = async (event) => {
   const problem = !currentPassword ? "请输入当前密码" : passwordProblem(newPassword, confirmation);
   alertAt("password-error", problem);
   if (problem) return;
-  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
+  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || menus.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
   setAccountBusy(true);
   try {
     const result = await accountCall("/password", { currentPassword, newPassword, confirmation });
@@ -429,7 +431,47 @@ const themeEndpoint = "/admin/api/themes";
 let themeCatalog, themeLoading = false, themeSaving = false;
 const themeSettings = initThemeSettings({ $, el, request, onChange: renderBlogThemeSelection });
 const selectedBlogTheme = () => themeCatalog?.themes.find(({ id }) => id === $("blog-template-select").value);
-const themePaths = () => ({ home: "/", post: themeCatalog?.previews?.post, page: themeCatalog?.previews?.page, archive: "/archives" });
+const themePaths = () => ({ home: "/", archive: "/archives", ...themeCatalog?.previews });
+const previewURL = (theme, path) => `/admin/theme-preview/${encodeURIComponent(theme.id)}?${new URLSearchParams({ path })}`;
+
+function updatePreviewPath() {
+  const theme = selectedBlogTheme();
+  const path = $("blog-template-path").value.trim();
+  const link = $("blog-template-preview-path");
+  const valid = /^\/(?!\/)/.test(path) && !/[\\#\u0000-\u001f]/.test(path) && !/^\/(?:admin|install|api)(?:[/?]|$)/.test(path);
+  link.hidden = !valid || !theme || Boolean(theme.error) || $("blog-template-more").hidden;
+  if (link.hidden) link.removeAttribute("href");
+  else link.href = previewURL(theme, path);
+  alertAt("blog-template-path-error", path && !valid ? "请输入以 / 开头的公开站内路径，可附筛选条件和页码。" : "");
+}
+
+function populatePreviewPaths() {
+  const paths = themePaths(), view = $("blog-template-view");
+  view.replaceChildren();
+  function add(label, path) {
+    const option = el("option", "", label);
+    option.value = path;
+    view.append(option);
+  }
+  add("自定义路径", "");
+  for (const [kind, label] of Object.entries({ category: "分类", tag: "标签", search: "搜索", author: "作者", notFound: "404" })) {
+    if (paths[kind]) add(label, paths[kind]);
+  }
+  for (const page of paths.pages || []) add(`独立页 · ${page.title}`, page.url);
+  view.value = "";
+  $("blog-template-path").value = "";
+}
+
+$("blog-template-view").onchange = () => {
+  const path = $("blog-template-path");
+  path.value = $("blog-template-view").value;
+  if (!path.value) path.focus();
+  updatePreviewPath();
+};
+$("blog-template-path").oninput = () => {
+  $("blog-template-view").value = "";
+  updatePreviewPath();
+};
 
 function renderBlogThemeSelection() {
   const select = $("blog-template-select");
@@ -444,16 +486,21 @@ function renderBlogThemeSelection() {
   $("blog-template-enable").disabled = !usable || pending || themeSettings.dirty || theme.id === themeCatalog.active;
   $("blog-template-enable").textContent = themeSaving ? "启用中…" : "启用主题";
   alertAt("blog-template-description", [theme?.version, theme?.description].filter(Boolean).join(" · "));
-  for (const [kind, path] of Object.entries(themePaths())) {
+  $("blog-template-more").hidden = !usable || pending || editing;
+  updatePreviewPath();
+  const paths = themePaths();
+  for (const kind of ["home", "post", "page", "archive"]) {
+    const path = paths[kind];
     const link = $(`blog-template-preview-${kind}`);
     link.hidden = !usable || !path || pending || editing;
     if (link.hidden) link.removeAttribute("href");
-    else link.href = `/admin/theme-preview/${encodeURIComponent(theme.id)}?${new URLSearchParams({ path })}`;
+    else link.href = previewURL(theme, path);
   }
 }
 
 function setBlogThemes(result) {
   themeCatalog = result;
+  populatePreviewPaths();
   const select = $("blog-template-select");
   const { active, effective, themes } = themeCatalog;
   const label = (id) => themes.find((theme) => theme.id === id)?.name || id;
@@ -509,14 +556,17 @@ $("blog-template-retry").onclick = loadBlogThemes;
 $("blog-template-enable").onclick = async () => {
   const theme = selectedBlogTheme();
   if (!theme || theme.error || themeLoading || themeSaving || themeSettings.busy || themeSettings.dirty || theme.id === themeCatalog.active) return;
+  if (menus.busy) { alertAt("blog-template-error", "菜单正在读写，请稍候再启用主题。"); return; }
+  if (!menus.beginThemeChange()) return;
+  let activated = false;
   const id = theme.id;
   themeSettings.close();
   themeSaving = true;
   alertAt("blog-template-error");
   renderBlogThemeSelection();
-  try { setBlogThemes(await request(themeEndpoint, { method: "POST", body: { id } })); }
+  try { setBlogThemes(await request(themeEndpoint, { method: "POST", body: { id } })); activated = true; }
   catch (error) { alertAt("blog-template-error", error.message); }
-  finally { themeSaving = false; renderBlogThemeSelection(); }
+  finally { themeSaving = false; menus.endThemeChange(activated); renderBlogThemeSelection(); }
 };
 
 // General preferences come from the shared server-side registry.
@@ -1285,6 +1335,7 @@ $("version-install").onclick = async () => {
 };
 
 // Primary tabs change the address and history, not the page or its drafts.
+const menus = initMenus({ $, el, request });
 const pages = initPages({ request, toast: (message) => alertAt("settings-notice", message), profileReady: () => Boolean(blogConfig) });
 const tabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
 let currentTab;
@@ -1312,8 +1363,20 @@ function showTab(key) {
   }
   renderTabLinks();
   if (key === "appearance" || key === "blog") loadSiteSettings();
+  // Refresh preview targets after publishing a page or changing the author.
+  // Keep a selected candidate and any open settings draft intact.
   if (key === "appearance" && !themeCatalog) loadBlogThemes();
+  else if (key === "appearance" && !themeSettings.id && !themeSaving && !themeLoading) {
+    const catalog = themeCatalog;
+    request(themeEndpoint).then(result => {
+      if (catalog !== themeCatalog || themeSettings.id || themeSaving) return;
+      catalog.previews = result.previews;
+      populatePreviewPaths();
+      renderBlogThemeSelection();
+    }).catch(error => alertAt("blog-template-error", error.message));
+  }
   pages.showTab(key === "blog");
+  menus.showTab(key === "menus");
   if (key === "general") loadPreferences();
   if (key === "git") void loadGitLogs();
   if (key === "publication") loadPublicationTab();
@@ -1341,8 +1404,8 @@ document.querySelector(".settings-tabs").onkeydown = (event) => {
 };
 window.addEventListener("popstate", () => { if (context) showTab(selectedTab()); });
 
-function workInProgress() { return systemBusy || siteBusy || themeSaving || themeSettings.busy || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
-function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty; }
+function workInProgress() { return systemBusy || siteBusy || themeSaving || themeSettings.busy || menus.busy || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
+function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || menus.dirty; }
 function canLeave() {
   if (workInProgress()) { alertAt("settings-notice", "正在保存或同步，请稍候"); return false; }
   return !hasDrafts() || window.confirm("还有未保存的设置，是否放弃修改？");

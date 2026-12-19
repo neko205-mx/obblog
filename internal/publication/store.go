@@ -72,8 +72,11 @@ type BlogMetadata struct {
 // Embedding BlogMetadata preserves the flat blog object in publications.json.
 type Blog struct {
 	BlogMetadata
-	Pages       []*BlogPage `json:"pages"`
-	PublicTheme string      `json:"publicTheme"`
+	Pages        []*BlogPage                  `json:"pages"`
+	PublicTheme  string                       `json:"publicTheme"`
+	Menus        []Menu                       `json:"menus,omitempty"`
+	MenuBindings map[string]map[string]string `json:"menuBindings,omitempty"`
+	MenuNonce    string                       `json:"menuNonce,omitempty"`
 }
 
 type Store struct {
@@ -560,6 +563,8 @@ func normalizeBlogMetadata(b BlogMetadata) (BlogMetadata, error) {
 
 func cloneBlog(b *Blog) *Blog {
 	out := *b
+	out.Menus = cloneMenus(b.Menus)
+	out.MenuBindings = cloneMenuBindings(b.MenuBindings)
 	out.Pages = make([]*BlogPage, 0, len(b.Pages))
 	for _, page := range b.Pages {
 		copied := *page

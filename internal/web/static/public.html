@@ -1,7 +1,12 @@
+{{define "menu-items"}}{{range .}}
+  {{if .Children}}<details class="nav-branch"><summary>{{.Title}}</summary><div>
+    <a href="{{.URL}}">{{.Title}}</a>{{template "menu-items" .Children}}
+  </div></details>{{else}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
+{{end}}{{end}}
 {{define "header"}}
-<header class="site-header"><a class="site-mark" href="/" aria-label="{{.Site.Title}}首页">{{with .Options.logo}}<img class="site-logo" src="{{.}}" alt="">{{end}}{{.Site.Title}}<span class="mark-dot"></span></a><nav aria-label="站点导航">{{range .Site.Navigation}}<a href="{{.URL}}">{{.Title}}</a>{{end}}<a href="/">文章</a><a href="/archives"{{if .Archive}} aria-current="page"{{end}}>归档</a><a href="/admin/">后台</a></nav></header>
+<header class="site-header"><a class="site-mark" href="/" aria-label="{{.Site.Title}}首页">{{with .Options.logo}}<img class="site-logo" src="{{.}}" alt="">{{end}}{{.Site.Title}}<span class="mark-dot"></span></a><nav aria-label="站点导航">{{if index .Menus "primary"}}{{template "menu-items" .Menus.primary}}{{else if not .PrimaryBound}}{{range .Site.Navigation}}<a href="{{.URL}}">{{.Title}}</a>{{end}}{{end}}{{if not .PrimaryBound}}<a href="/">文章</a><a href="/archives"{{if .Archive}} aria-current="page"{{end}}>归档</a><a href="/admin/">后台</a>{{end}}</nav></header>
 {{end}}
-{{define "footer"}}<footer class="site-footer"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a><a href="#top">回到顶部 ↑</a></footer>{{end}}
+{{define "footer"}}<footer class="site-footer"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a>{{with index .Menus "footer"}}<nav aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}<a href="#top">回到顶部 ↑</a></footer>{{end}}
 {{define "pagination"}}
 {{with .}}{{if or .PrevURL .NextURL}}
 <nav class="blog-pagination" aria-label="文章分页">
@@ -20,7 +25,7 @@
 </main>{{template "footer" .}}</body></html>{{end}}
 {{define "post"}}<!doctype html>
 <html lang="zh-CN"{{.ThemeAttr}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Post.Title}} · {{.Site.Title}}</title><meta name="description" content="{{.Post.Excerpt}}"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/blog.css">{{if or .Post.Categories .Post.Tags}}<link rel="stylesheet" href="/archive.css">{{end}}</head>
-<body id="top">{{template "header" .}}<main class="post-main"><a class="back-link" href="/">← 所有文章</a><header class="post-heading" id="{{.Post.TitleID}}"><h1>{{.Post.Title}}</h1>{{if .Site.Author}}<p class="post-author">{{.Site.Author}}</p>{{end}}<div class="post-dates"><span>发布于 <time datetime="{{isoDate .Post.PublishedAt}}">{{date .Post.PublishedAt}}</time></span>{{if .Post.ShowUpdated}}<span>更新于 <time datetime="{{isoDate .Post.UpdatedAt}}">{{date .Post.UpdatedAt}}</time></span>{{end}}</div>
+<body id="top">{{template "header" .}}<main class="post-main"><a class="back-link" href="/">← 所有文章</a><header class="post-heading" id="{{.Post.TitleID}}"><h1>{{.Post.Title}}</h1>{{if .Site.Author}}<p class="post-author"><a href="/author">{{.Site.Author}}</a></p>{{end}}<div class="post-dates"><span>发布于 <time datetime="{{isoDate .Post.PublishedAt}}">{{date .Post.PublishedAt}}</time></span>{{if .Post.ShowUpdated}}<span>更新于 <time datetime="{{isoDate .Post.UpdatedAt}}">{{date .Post.UpdatedAt}}</time></span>{{end}}</div>
 {{if or .Post.Categories .Post.Tags}}<div class="post-taxonomies">
 {{with .Post.Categories}}<div class="post-taxonomy"><span>分类：</span><ul role="list" aria-label="文章分类">{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul></div>{{end}}
 {{with .Post.Tags}}<div class="post-taxonomy"><span>标签：</span><ul role="list" aria-label="文章标签">{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul></div>{{end}}
@@ -112,3 +117,6 @@
 {{define "page"}}<!doctype html>
 <html lang="zh-CN"{{.ThemeAttr}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Page.Title}} · {{.Site.Title}}</title><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/blog.css"></head>
 <body id="top">{{template "header" .}}<main class="post-main"><a class="back-link" href="/">← 所有文章</a><header class="post-heading"><h1>{{.Page.Title}}</h1>{{with .Page.Fields.subtitle}}<p>{{.}}</p>{{end}}{{with .Page.Fields.banner}}<img class="article-cover" src="{{.}}" alt="">{{end}}<div class="post-dates"><span>更新于 <time datetime="{{isoDate .Page.UpdatedAt}}">{{date .Page.UpdatedAt}}</time></span></div></header><div class="post-layout"><article class="article-body">{{.Content}}</article>{{if and .Options.showOutline .Headings}}<aside class="post-outline"><details open><summary>目录</summary><nav>{{range .Headings}}<a class="level-{{.Level}}" href="#{{.ID}}">{{.Text}}</a>{{end}}</nav></details></aside>{{end}}</div></main>{{template "footer" .}}</body></html>{{end}}
+{{define "404"}}<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>404 · {{.Site.Title}}</title><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/blog.css"></head>
+<body id="top">{{template "header" .}}<main class="post-main"><h1>404 · 找不到页面</h1><p>这个地址没有可公开的内容。</p><a href="/">返回首页</a> · <a href="/archives">浏览归档</a></main>{{template "footer" .}}</body></html>{{end}}

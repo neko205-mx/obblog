@@ -1,3 +1,8 @@
+{{define "menu-items"}}{{range .}}
+  {{if .Children}}<details class="nav-branch"><summary>{{.Title}}</summary><div>
+    <a href="{{.URL}}">{{.Title}}</a>{{template "menu-items" .Children}}
+  </div></details>{{else}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
+{{end}}{{end}}
 {{define "paper-head"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,17 +15,20 @@
 <header class="paper-header"><div class="paper-wrap paper-bar">
   <a class="paper-brand" href="/">{{.Site.Title}}</a>
   <nav aria-label="站点导航">
-    <a href="/"{{if not (or .Post .Page .Archive)}} aria-current="page"{{end}}>首页</a>
+    {{if not .PrimaryBound}}
+    <a href="/"{{if eq .View "index"}} aria-current="page"{{end}}>首页</a>
     <a href="{{.Site.ArchiveURL}}"{{if .Archive}} aria-current="page"{{end}}>归档</a>
     <a href="{{.Site.ArchiveURL}}#categories">分类</a>
     <a href="{{.Site.ArchiveURL}}#tags">标签</a>
-    {{range .Site.Navigation}}<a href="{{.URL}}"{{if $.Page}}{{if eq $.Page.URL .URL}} aria-current="page"{{end}}{{end}}>{{.Title}}</a>{{end}}
+    {{end}}
+    {{template "menu-items" .Menus.primary}}
   </nav>
 </div></header>
 {{end}}
 {{define "paper-footer"}}
 <footer class="paper-wrap paper-footer">
   <span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span>
+  {{with .Menus.footer}}<nav class="paper-social" aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}
   {{with .Options.social}}
   <nav class="paper-social" aria-label="社交链接" style="--marker: {{$.Options.markerColor}}">
     {{range .}}{{if .link}}<a href="{{.link}}">{{if .label}}{{.label}}{{else}}{{.link}}{{end}}</a>{{end}}{{end}}

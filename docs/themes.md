@@ -37,7 +37,7 @@ cp -R examples/themes/plain-journal data/themes/
 }
 ```
 
-使用 Go `html/template`，共用片段放 `partials/`。三个必需入口及可选归档：
+使用 Go `html/template`，共用片段放 `partials/`。三个必需入口和可选归档如下，专用视图见[模板回退规则](#视图和模板回退)。
 
 | 入口 | 主要数据 |
 | --- | --- |
@@ -47,6 +47,54 @@ cp -R examples/themes/plain-journal data/themes/
 | `archive.html`（可选） | `.Posts`、`.Pagination`、`.Archive`（`Stats`、`Tags`、`Categories`、`Years`、`Matches`、`Filtered`）；未提供时使用内置归档 |
 
 公共变量有 `.Site`（标题、描述、作者、页脚、导航和 `ArchiveURL`）与 `.ThemeAttr`。用 `{{.Content}}` 输出已渲染正文，`date` 和 `isoDate` 格式化日期。使用 `/theme.css` 获取站点配色，用 `{{asset "style.css"}}` 引用 `assets/` 下的 CSS、位图和字体。不要嵌入脚本或表单，外部主题禁用脚本和表单提交。
+
+## 视图和模板回退
+
+模板根数据 `.View` 是请求的视图名，使用通用布局回退时仍保持原值。入口文件放在主题根目录，不放在 `partials/`。
+
+| 公开地址 | `.View` | 模板选择顺序 |
+| --- | --- | --- |
+| `/`、`/posts/<ID>` | `index`、`post` | 分别使用 `index.html`、`post.html` |
+| `/pages/<短地址>` | `page` | 优先使用该页选择的完整布局，否则由 `page.html` 包裹正文或片段 |
+| `/archives` | `archive` | `archive.html` → 内置归档 |
+| `/archives?category=技术` | `category` | `category.html` → `archive.html` → 内置归档 |
+| `/archives?tag=Go` | `tag` | `tag.html` → `archive.html` → 内置归档 |
+| `/archives?q=Go` | `search` | `search.html` → `archive.html` → 内置归档 |
+| `/author` | `author` | `author.html` → `archive.html` → 内置归档；未填写公开作者时返回 404 |
+| `/404`、不存在的公开页面、已下线的文章 | `404` | `404.html` → 内置 404，响应状态始终为 HTTP 404 |
+
+归档条件按非空 `q`、`category`、`tag` 的顺序选择专用模板，筛选条件仍取交集。搜索视图使用[文章列表筛选](publishing.md#列表参数)，不是全文搜索接口。作者页使用 `.Site.Author` 与当前单作者站点的公开文章，不读取管理账户。上述列表视图都可读取 `.Archive`、`.Posts` 和 `.Pagination`。未知 API、管理路径及资源错误不作为主题页面处理。
+
+「外观 → 更多预览」可选择已有独立页、筛选结果、作者和 404，或输入如 `/archives?tag=Go&page=2` 的站内路径。预览不启用主题，不转发到其他服务。模板缺失和错误不同：缺少可选入口按表回退；模板解析或试渲染失败会让主题不可用，运行时渲染失败则回退到内置页面。
+
+## 导航菜单
+
+主题在 `theme.json` 中声明最多 16 个位置，例如：
+
+```json
+{
+  "name": "Journal",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "menus": [
+    {"id": "primary", "label": "顶部导航"},
+    {"id": "footer", "label": "页脚导航"}
+  ]
+}
+```
+
+位置 ID 在主题内唯一，格式为 `^[a-z][a-z0-9-]{0,31}$`。`.Menus` 按位置 ID 提供有序的 `Title`、`URL`、`Children` 树。含连字符的位置用 `{{index .Menus "side-nav"}}`。未绑定的 `primary` 自动列出独立页，其他未绑定位置为空。`.PrimaryBound` 用于区分未绑定和显式绑定空菜单，避免站长清空导航后重新插入默认链接。
+
+```go-html-template
+{{define "links"}}<ul>
+  {{range .}}<li><a href="{{.URL}}">{{.Title}}</a>
+    {{with .Children}}{{template "links" .}}{{end}}
+  </li>{{end}}
+</ul>{{end}}
+<nav>{{template "links" .Menus.primary}}</nav>
+```
+
+后台操作和公开查询见[导航菜单管理](publishing.md#导航菜单管理)。站点菜单与位置绑定分开保存，不要用 `.Site.Navigation` 替代已绑定的菜单；它只列出独立页，不代表用户的菜单树。
 
 ## 文章查询与分页
 
@@ -176,12 +224,24 @@ cp -R examples/themes/plain-journal data/themes/
 以下接口需要登录。`GET /admin/api/themes` 的 `themes[].hasSettings` 标识是否有设置项。
 
 - `GET /admin/api/site-media` 返回当前站点的 `items`，每项有 `url` 和 `size`（字节）。`POST` 同地址提交单张 `multipart/form-data` 图片，字段为 `file`。成功返回 201 和 `{url, size}`。`GET /site-media/{blob}` 为公开图片地址，不需要登录。
-- `GET /admin/api/pages` 包含 `pageFields` 声明及 `fieldTheme` 主题 ID。独立页详情含 `fields` 和 `fieldTheme`。创建、编辑或预览时按当前声明同时提交这两项，更新仍需要 `revision`。不传两项则保留已保存值。类型错误返回 400，主题 ID 过期返回 409。
+- `GET /admin/api/pages` 包含通用 `pageFields`、`fieldTheme` 主题 ID，以及 `templates` 中各模板的 `layout`、`fields` 和初稿。独立页详情含 `fields` 和 `fieldTheme`。创建、编辑或预览时按当前声明同时提交这两项，更新仍需要 `revision`。不传两项则保留已保存值。类型错误返回 400，主题 ID 过期返回 409。
 - `GET /admin/api/themes/{id}/settings` 返回 `id`、`groups`、`values` 和 `revision`。无设置项返回 404。
 - `PUT /admin/api/themes/{id}/settings` 用 `application/json` 提交 `{ "revision": "读取时返回的修订号", "values": { "showCards": false, "cards": [] } }`，成功后返回新的完整设置和修订号。`values` 是整份替换，省略的字段使用声明默认值，显式空字符串、空数组和 `false` 按字段类型保留。请求体最多 512 KiB，补全后的值最多 256 KiB。
-- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/posts/<ID>` 或 `/pages/<短地址>`。首页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。
+- `POST /admin/theme-preview/{id}?path=/` 使用同一请求体，只返回预览 HTML。`GET` 同地址预览已保存的设置。`path` 可选 `/`、`/archives`、`/author`、`/posts/<ID>`、`/pages/<短地址>` 或 `/404`。首页、作者页和归档可带筛选及分页参数，例如 `path=%2Farchives%3Ftag%3DGo%26page%3D2`。草稿只在本次 POST 中有效，普通翻页链接不携带草稿。预览内容仅在独立页面或不授予任何权限的沙箱框架内显示。
 - 保存和草稿预览均会校验声明、值及试渲染结果。修订号过期返回 409，需重新读取后再编辑。
 
 ## 独立页面模板
 
-`pageTemplates` 可省略，最多 16 个。每项需有唯一 `id`、`label` 及 `page-templates/<id>.html` 正文片段；`page.html` 仍负责完整页面。可选同名 `.md` 作为新建时的初稿（最多 32 KiB），`style` 指向 `assets/` 下的 CSS。`format` 默认 `markdown`，设为 `friend-links` 时可使用 `.FriendLinks` 和[友链卡片](publishing.md)。示例见[简介片段](../examples/themes/plain-journal/page-templates/profile.html)。
+`pageTemplates` 可省略，最多 16 个。每项需要唯一 `id`、`label` 和 `page-templates/<id>.html`，可附同名 `.md` 初稿（最多 32 KiB）。`format` 默认 `markdown`，设为 `friend-links` 时可使用 `.FriendLinks` 和[友链卡片](publishing.md#独立页面)。
+
+| 声明 | 行为 |
+| --- | --- |
+| `layout: "fragment"`（默认） | HTML 只渲染正文，结果交给 `page.html` 的 `.Content`。见 [Plain Journal 简介](../examples/themes/plain-journal/page-templates/profile.html) |
+| `layout: "full"` | HTML 输出完整文档，不再套用 `page.html`。使用 `.Content` 输出安全渲染后的 Markdown，用 `{{.PageStyles}}` 在 `<head>` 引用本页样式 |
+| `style` | 仅使用 `assets/` 内存在的 CSS，片段模式自动引入；不影响其他页面 |
+| `fields` | 只对选用该模板的页面增加[内容字段](#内容字段)，通过 `.Page.Fields` 读取；和通用 `pageFields` 合计最多 32 项，ID 不得重复 |
+| `postsPerPage` | 1–100，省略或 0 表示不加载文章列表。启用后 `.Posts` 为按发布时间倒序排列的当前页文章，忽略置顶，`.Pagination` 链接使用该独立页自身的短地址。只接受 `?page=N`，计入模板查询预算 |
+
+[Paper Notes 清单](../examples/themes/paper-notes/theme.json)和[时光轴模板](../examples/themes/paper-notes/page-templates/timeline.html)展示了完整布局、初稿、字数开关和局部 CSS 的组合。用 `{{month .PublishedAt}}` 按北京时间得到 `YYYY-MM`，在遍历 `.Posts` 时检测月份变化。模板可以使用其他文章查询函数，不需要注册新的路由。
+
+独立页编辑器将完整布局放在空权限的沙箱中预览，不将其 HTML 插入后台文档。模板失效时正文仍可编辑；恢复模板后可继续使用原来的字段值。

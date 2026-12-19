@@ -169,3 +169,29 @@ test("typed page fields preserve explicit false and empty text across preview an
   assert.equal(pages.dirty, false);
   await $("close-editor").onclick();
 });
+
+
+test("full layouts add only the selected template's fields, render one sandbox and leave ordinary pages unchanged", async t => {
+  const layout = { ...exercise, layout: "full", fields: [{ id: "showWords", type: "boolean", default: true, label: "Words" }] };
+  const { $, calls } = setup(t, { catalog: () => ({ templates: [layout], pages: [], limit: 12, fieldTheme: "sample",
+    pageFields: [{ id: "subtitle", type: "text", default: "Intro", label: "Subtitle" }] }),
+    preview: () => ({ sandboxHTML: "<!doctype html><h1>Title</h1>", fullPage: true }) });
+  await settle();
+  $("page-template-open").onclick();
+  $("page-template-apply").onclick();
+  await waitPreview();
+  assert.equal($("editor-preview").children.length, 1);
+  const frame = $("editor-preview").children[0];
+  assert.equal(frame.tag, "iframe");
+  assert.deepEqual(frame.attributes, { sandbox: "" });
+  assert.deepEqual(calls[0][2].fields, { subtitle: "Intro", showWords: true });
+  const toggle = $("page-fields").querySelectorAll()[1];
+  toggle.checked = false;
+  toggle.onchange();
+  await $("save-note").onclick();
+  assert.deepEqual(calls.find(([,method,body]) => method === "POST" && body.fields.showWords === false)[2].fields, { subtitle: "Intro", showWords: false });
+  await $("close-editor").onclick();
+  $("page-create").onclick();
+  assert.equal($("page-fields").querySelectorAll().length, 1);
+  await $("close-editor").onclick();
+});

@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "description": "简洁的顶部导航、浅灰背景和卡片式文章列表。",
   "apiVersion": 2,
+  "menus": [
+    {"id":"primary", "label":"顶部导航"},
+    {"id":"footer", "label":"页脚导航"}
+  ],
   "postFields": [
     {"id":"series", "type":"text", "label":"系列名称", "default":""}
   ],
@@ -10,5 +14,19 @@
     {"id":"subtitle", "type":"text", "label":"副标题", "default":""},
     {"id":"banner", "type":"image", "label":"页面横幅", "default":""}
   ],
-  "settings": "settings.json"
+  "settings": "settings.json",
+  "pageTemplates": [
+    {
+      "id": "timeline",
+      "label": "时光轴",
+      "title": "时光轴",
+      "description": "按年月展示公开文章。正文作为导语，按时间倒序分页。",
+      "layout": "full",
+      "postsPerPage": 20,
+      "style": "timeline.css",
+      "fields": [
+        {"id":"showWords", "label":"显示文章字数", "type":"boolean", "default":true}
+      ]
+    }
+  ]
 }

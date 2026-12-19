@@ -77,16 +77,17 @@ func (a *App) pageFieldsInput(w http.ResponseWriter, theme publicTheme, input *p
 		fail(w, http.StatusConflict, "主题已变更，请重新打开页面")
 		return false
 	}
-	if input.Fields == nil || len(theme.pageFields) == 0 {
+	fields := theme.fieldsFor(input.Template)
+	if input.Fields == nil || len(fields) == 0 {
 		fail(w, 400, "无效的页面字段")
 		return false
 	}
-	values, _, err := resolveThemeFields(nil, theme.info.ID, theme.pageFields, input.Fields)
+	values, _, err := resolveThemeFields(nil, theme.info.ID, fields, input.Fields)
 	if err == nil && !markdown.ValidContentFields(values) {
 		err = markdown.ErrPublicFields
 	}
 	if err == nil {
-		err = a.checkMedia(theme.pageFields, values)
+		err = a.checkMedia(fields, values)
 	}
 	if err != nil {
 		fail(w, 400, err.Error())
@@ -97,11 +98,11 @@ func (a *App) pageFieldsInput(w http.ResponseWriter, theme publicTheme, input *p
 }
 
 func (t publicTheme) pageDetail(p publication.BlogPage) pageDetail {
-	return pageDetail{PageSummary: p.Summary(), Source: p.Source, FieldTheme: t.info.ID, Fields: t.pageFields.project(p.ThemeFields[t.info.ID])}
+	return pageDetail{PageSummary: p.Summary(), Source: p.Source, FieldTheme: t.info.ID, Fields: t.fieldsFor(p.Template).project(p.ThemeFields[t.info.ID])}
 }
 
 func (t publicTheme) publicPage(p *publication.BlogPage) themePage {
-	return themePage{Title: p.Title, URL: publication.PageURL(p.Slug), Template: p.Template, UpdatedAt: p.UpdatedAt, Fields: t.pageFields.project(p.ThemeFields[t.info.ID])}
+	return themePage{Title: p.Title, URL: publication.PageURL(p.Slug), Template: p.Template, UpdatedAt: p.UpdatedAt, Fields: t.fieldsFor(p.Template).project(p.ThemeFields[t.info.ID])}
 }
 
 func failPublicMetadata(w http.ResponseWriter, err error) bool {

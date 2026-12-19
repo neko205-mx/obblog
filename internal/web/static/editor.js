@@ -195,7 +195,7 @@ export class NoteEditor {
       if (this.page) {
         const title = document.createElement("h1");
         title.textContent = $("page-title").value.trim() || "未命名页面";
-        preview.prepend(title);
+        if (!result.fullPage) preview.prepend(title);
         this.showTemplateWarning(result.templateWarning);
       } else if (result.properties) {
         const properties = document.createElement("pre");

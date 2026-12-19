@@ -176,6 +176,9 @@ func (b *Blog) validate() error {
 	if err != nil || metadata != b.BlogMetadata || !templateThemeID.MatchString(b.PublicTheme) {
 		return ErrInvalidBlogMetadata
 	}
+	if err := b.validateMenus(); err != nil {
+		return err
+	}
 	if b.Pages == nil || len(b.Pages) > PageLimit {
 		return ErrInvalidPage
 	}

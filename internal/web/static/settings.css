@@ -258,3 +258,11 @@ code, pre { font-family: var(--mono); }
 .git-logs summary { cursor: pointer; overflow-wrap: anywhere; }
 .git-logs time { color: var(--muted); }
 .git-logs pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--raised); border-radius: 6px; }
+
+/* Site widgets share the theme settings field layout. */
+.widget-list { gap: 1rem; }
+.widget-card { border: 1px solid var(--line); border-radius: .5rem; padding: .85rem; display: grid; gap: .65rem; }
+.widget-card-bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.widget-actions { display: flex; gap: .4rem; flex-wrap: wrap; }
+.widget-add { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
+.widget-add select { max-width: 100%; }

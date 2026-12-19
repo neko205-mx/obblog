@@ -12,6 +12,10 @@
     {"id":"primary", "label":"顶部导航"},
     {"id":"footer", "label":"页脚导航"}
   ],
+  "widgetAreas": [
+    {"id":"sidebar", "label":"侧栏"},
+    {"id":"post.after", "label":"文章底部"}
+  ],
   "postFields": [
     {"id":"series", "type":"text", "label":"系列名称", "default":""}
   ],

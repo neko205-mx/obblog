@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"obblog/internal/events"
 	"obblog/internal/markdown"
 	"obblog/internal/publication"
 )
@@ -39,6 +40,7 @@ type themeManifest struct {
 	Menus         []menuLocation     `json:"menus"`
 	PostFields    contentFields      `json:"postFields"`
 	PageFields    contentFields      `json:"pageFields"`
+	WidgetAreas   []widgetArea       `json:"widgetAreas"`
 	Name          string             `json:"name"`
 	Version       string             `json:"version"`
 	Description   string             `json:"description"`
@@ -65,6 +67,7 @@ type publicTheme struct {
 	publicOptions          []string
 	menus                  []menuLocation
 	postFields, pageFields contentFields
+	widgetAreas            []widgetArea
 	info                   publicThemeInfo
 	tmpl                   *template.Template
 	pageTemplates          []pageTemplate
@@ -123,7 +126,12 @@ type themeData struct {
 	FriendLinks            []markdown.FriendLink
 	ThemeAttr              template.HTMLAttr
 	Archive                *archiveData
+	Widgets                map[string][]themeWidget
 }
+
+// Slot returns the ordered widgets placed in a declared area. Prefer
+// {{range .Slot "post.after"}} when the area ID contains a dot.
+func (d themeData) Slot(name string) []themeWidget { return d.Widgets[name] }
 
 func newThemeData(blog *publication.Blog) themeData {
 	if blog == nil {
@@ -166,10 +174,11 @@ var builtinPublicTheme = func() publicTheme {
 		panic(err)
 	}
 	t := publicTheme{
-		menus:  []menuLocation{{ID: "primary", Label: "顶部导航"}, {ID: "footer", Label: "页脚导航"}},
-		info:   publicThemeInfo{ID: defaultPublicTheme, Name: "OB Journal", Version: "2", Description: "内置默认主题", HasSettings: true},
-		tmpl:   template.Must(template.New("public").Funcs(themeFunctions(defaultPublicTheme)).Option("missingkey=error").ParseFS(assets, "static/public.html")),
-		schema: schema,
+		menus:       []menuLocation{{ID: "primary", Label: "顶部导航"}, {ID: "footer", Label: "页脚导航"}},
+		widgetAreas: []widgetArea{{ID: "post.after", Label: "文章底部"}, {ID: "footer", Label: "页脚"}},
+		info:        publicThemeInfo{ID: defaultPublicTheme, Name: "OB Journal", Version: "2", Description: "内置默认主题", HasSettings: true},
+		tmpl:        template.Must(template.New("public").Funcs(themeFunctions(defaultPublicTheme)).Option("missingkey=error").ParseFS(assets, "static/public.html")),
+		schema:      schema,
 		pageFields: contentFields{
 			{ID: "subtitle", Label: "副标题", Type: "text", Default: ""},
 			{ID: "banner", Label: "页面横幅", Type: "image", Default: ""},
@@ -271,6 +280,10 @@ func parseDeclaration(id string, data []byte) (publicTheme, error) {
 		return theme, err
 	}
 	theme.postFields, theme.pageFields = manifest.PostFields, manifest.PageFields
+	theme.widgetAreas = manifest.WidgetAreas
+	if err := validateThemeWidgetAreas(theme.widgetAreas); err != nil {
+		return theme, err
+	}
 	if err := theme.postFields.validate(true); err != nil {
 		return theme, err
 	}
@@ -398,6 +411,7 @@ func (a *App) validateTheme(t publicTheme) error {
 	trial := func(view string, fixture themeData) error {
 		q := newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0)
 		fixture.View = view
+		fixture.Widgets = sampleWidgets(t, post)
 		t.bindNavigation(&fixture, q)
 		_, err := a.executeLayout(t, view, fixture, q)
 		return err
@@ -569,9 +583,19 @@ func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
+	previousID := a.publications.PublicTheme()
+	previous, previousErr := a.loadPublicTheme(previousID)
 	if err := a.publications.SetPublicTheme(input.ID); err != nil {
 		fail(w, 500, "主题设置保存失败")
 		return
+	}
+	if previousID != input.ID {
+		revision := previousID
+		if previousErr == nil {
+			revision = themeRevision(previous)
+		}
+		a.emitEvent(events.ThemeDeactivated, previousID, revision)
+		a.emitEvent(events.ThemeActivated, input.ID, themeRevision(t))
 	}
 	a.themeStatus(w, r)
 }

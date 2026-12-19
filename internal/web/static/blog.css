@@ -125,3 +125,21 @@ a:hover { color: var(--accent-ui); }
   nav > .nav-branch > div { position: absolute; inset-inline-end: 0; z-index: 10; width: 13rem; box-shadow: 0 .4rem 1rem #0001; }
   footer nav > .nav-branch > div { bottom: 100%; }
 }
+
+/* Theme slots rendered by the built-in theme. */
+.site-widgets { display: grid; gap: 1rem; margin-top: 1.75rem; }
+.site-widgets-footer { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); border-top: 1px solid var(--line); padding-top: 1rem; }
+.site-widget { min-width: 0; border: 1px solid var(--line); border-radius: .5rem; padding: 1rem; background: var(--surface); }
+.site-widget h2 { margin: 0 0 .65rem; font-size: 1rem; }
+.site-widget-author { display: grid; gap: .4rem; }
+.site-widget-author img { width: 3rem; height: 3rem; border-radius: 50%; object-fit: cover; }
+.site-widget-bio { color: var(--muted); font-size: .9rem; }
+.site-widget-bio > :first-child { margin-top: 0; }
+.site-widget-bio > :last-child { margin-bottom: 0; }
+.site-widget-list, .site-widget-terms { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.site-widget-list li { display: flex; justify-content: space-between; gap: .75rem; font-size: .9rem; }
+.site-widget-list time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-widget-terms { display: flex; flex-wrap: wrap; gap: .4rem; }
+.site-widget-terms a { display: inline-flex; gap: .35rem; padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 999px; font-size: .85rem; text-decoration: none; }
+.site-widget-terms small { color: var(--muted); }
+.site-footer-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem 1rem; }

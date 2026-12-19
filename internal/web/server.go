@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"obblog/internal/config"
+	"obblog/internal/events"
 	"obblog/internal/gitsync"
 	"obblog/internal/graph"
 	"obblog/internal/markdown"
@@ -34,6 +35,7 @@ type App struct {
 	auth         authentication
 	git          *gitsync.Service
 	publications *publication.Store
+	events       *events.Dispatcher
 	searchIndex  publicSearchIndex
 	themeCache   themeCache
 	updates      *updater.Checker
@@ -48,6 +50,7 @@ type App struct {
 func newApp(c *config.Config, data string) *App {
 	return &App{
 		dataDir: data,
+		events:  events.NewDispatcher(),
 		updates: updater.NewChecker(""),
 		auth:    authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
 	}
@@ -111,6 +114,8 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("POST /api/site-media", a.uploadSiteMedia)
 	private.HandleFunc("GET /api/menus", a.menuSettings)
 	private.HandleFunc("PUT /api/menus", a.menuSettings)
+	private.HandleFunc("GET /api/widgets", a.widgetSettings)
+	private.HandleFunc("PUT /api/widgets", a.widgetSettings)
 	private.HandleFunc("GET /api/themes", a.themeStatus)
 	private.HandleFunc("POST /api/themes", a.activateTheme)
 	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
@@ -162,7 +167,7 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/settings", a.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.static(w, r, "settings.html")
 	})))
-	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "menus.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
+	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "widgets.mjs", "menus.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
 		mux.HandleFunc("GET /admin/"+file, func(w http.ResponseWriter, r *http.Request) {
 			if !a.authenticated(r) {
 				fail(w, http.StatusUnauthorized, "请先登录后台")
@@ -231,9 +236,11 @@ func (a *App) gitAction(w http.ResponseWriter, r *http.Request, push bool) {
 	var warning string
 	if !st.CanWrite {
 		warning = "Git 操作已完成，但未确认工作区与远端一致，未更新公开副本：" + st.Message
-	} else if err := a.updatePublications(r.Context(), st.Head, nil); err != nil {
+	} else if changes, err := a.updatePublications(r.Context(), st.Head, nil); err != nil {
 		log.Printf("refresh publications after sync: %v", err)
 		warning = "Git 同步已完成，公开副本更新失败，请重试更新公开副本"
+	} else {
+		a.emitArticleChanges(changes)
 	}
 	respond(w, struct {
 		gitsync.Status
@@ -446,7 +453,7 @@ func (a *App) saveNote(w http.ResponseWriter, r *http.Request) {
 		head, note = result.GitHead, result.SavedNote
 	}
 	if note != nil {
-		if err := a.updatePublications(r.Context(), head, note); err != nil {
+		if changes, err := a.updatePublications(r.Context(), head, note); err != nil {
 			log.Printf("refresh publications after save: %v", err)
 			warning := "笔记已保存，公开副本更新失败，请重试更新公开副本"
 			if result, ok := saved.(*gitsync.Result); ok {
@@ -457,6 +464,8 @@ func (a *App) saveNote(w http.ResponseWriter, r *http.Request) {
 					Warning string `json:"warning"`
 				}{saved.(*vault.SavedNote), warning}
 			}
+		} else {
+			a.emitArticleChanges(changes)
 		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

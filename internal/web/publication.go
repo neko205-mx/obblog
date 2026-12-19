@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"obblog/internal/events"
 	"obblog/internal/markdown"
 	"obblog/internal/publication"
 	"obblog/internal/vault"
@@ -205,6 +206,7 @@ func (a *App) createStandalonePage(w http.ResponseWriter, r *http.Request) {
 		standaloneError(w, err)
 		return
 	}
+	a.emitEvent(events.PagePublished, page.Slug, page.Revision())
 	w.Header().Set("Location", "/admin/api/pages/"+page.Slug)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
@@ -248,6 +250,7 @@ func (a *App) updateStandalonePage(w http.ResponseWriter, r *http.Request) {
 		standaloneError(w, err)
 		return
 	}
+	a.emitEvent(events.PageUpdated, page.Slug, page.Revision())
 	respond(w, theme.pageDetail(page))
 }
 
@@ -258,9 +261,13 @@ func (a *App) deleteStandalonePage(w http.ResponseWriter, r *http.Request) {
 	if !decodeSettingsJSON(w, r, &req, 1024, "无效的独立页面请求") || !requirePageRevision(w, req.Revision) {
 		return
 	}
+	previous := a.publications.Page(r.PathValue("slug"))
 	if err := a.publications.DeletePage(r.PathValue("slug"), req.Revision); err != nil {
 		standaloneError(w, err)
 		return
+	}
+	if previous != nil {
+		a.emitEvent(events.PageRemoved, previous.Slug, previous.Revision())
 	}
 	respond(w, map[string]bool{"ok": true})
 }
@@ -401,7 +408,7 @@ func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	article, err := a.publications.Set(a.vault, input.Path, *input.Enabled, input.PublishedAt, head, input.Revision)
+	article, changes, err := a.publications.SetWithChanges(a.vault, input.Path, *input.Enabled, input.PublishedAt, head, input.Revision)
 	if err != nil {
 		if failPublicMetadata(w, err) {
 			return
@@ -418,6 +425,7 @@ func (a *App) setPublication(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "发布设置保存失败，请检查磁盘空间与目录权限")
 		return
 	}
+	a.emitArticleChanges(changes)
 	respond(w, publicationStatus(article))
 }
 
@@ -438,7 +446,8 @@ func (a *App) refreshPublications(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.updatePublications(r.Context(), head, nil); err != nil {
+	changes, err := a.updatePublications(r.Context(), head, nil)
+	if err != nil {
 		if failPublicMetadata(w, err) {
 			return
 		}
@@ -446,25 +455,26 @@ func (a *App) refreshPublications(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "公开副本更新失败，请检查磁盘空间与目录权限")
 		return
 	}
+	a.emitArticleChanges(changes)
 	respond(w, map[string]bool{"ok": true})
 }
 
-func (a *App) updatePublications(ctx context.Context, head string, saved *vault.SavedNote) error {
+func (a *App) updatePublications(ctx context.Context, head string, saved *vault.SavedNote) ([]publication.ArticleChange, error) {
 	var renames map[string]string
 	if a.git != nil {
 		if head == "" || a.git.Head(ctx) != head {
-			return vault.ErrConflict
+			return nil, vault.ErrConflict
 		}
 		before := a.publications.Head()
 		if before != "" {
 			var err error
 			renames, err = a.git.Renames(ctx, before, head)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return a.publications.Refresh(a.vault, renames, head, saved)
+	return a.publications.RefreshWithChanges(a.vault, renames, head, saved)
 }
 
 // themeRoutes serves the shared palette used by every page. It is public

@@ -256,18 +256,25 @@ func referenceKey(target string, wiki bool) string {
 // Set toggles one copy or changes its date. Repeating an enabled toggle does not
 // silently refresh the body; Refresh is tied to explicit sync/save operations.
 func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, head, revision string) (*Article, error) {
+	article, _, err := s.SetWithChanges(v, name, enabled, date, head, revision)
+	return article, err
+}
+
+// SetWithChanges is Set plus the committed public transitions. Callers use the
+// changes to publish events after the store write, never before it.
+func (s *Store) SetWithChanges(v *vault.Vault, name string, enabled bool, date *time.Time, head, revision string) (*Article, []ArticleChange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := cloneMap(s.articles)
 	previous := next[name]
 	if !vault.ValidPath(name) || vault.Kind(name) != "note" {
-		return nil, fs.ErrNotExist
+		return nil, nil, fs.ErrNotExist
 	}
 	if previous == nil && !enabled {
-		return nil, fs.ErrNotExist
+		return nil, nil, fs.ErrNotExist
 	}
 	if date != nil && (date.IsZero() || date.Year() < 1 || date.Year() > 9999 || date.After(time.Now().Add(time.Minute))) {
-		return nil, errors.New("发布时间不能晚于当前时间")
+		return nil, nil, errors.New("发布时间不能晚于当前时间")
 	}
 	var article Article
 	if previous != nil {
@@ -275,7 +282,7 @@ func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, 
 	} else {
 		id := make([]byte, 16)
 		if _, err := rand.Read(id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		now := time.Now().UTC()
 		article = Article{ID: hex.EncodeToString(id), Path: name, PublishedAt: now, UpdatedAt: now, UseFrontMatterDate: true}
@@ -286,15 +293,15 @@ func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, 
 	}
 	if enabled && (previous == nil || !previous.Enabled) {
 		if revision == "" {
-			return nil, vault.ErrConflict
+			return nil, nil, vault.ErrConflict
 		}
 		snapshot, err := v.Scan()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		copy, err := s.copy(v, snapshot, &article, revision)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		article = *copy
 	}
@@ -303,10 +310,15 @@ func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, 
 	if s.gitHead != "" {
 		head = s.gitHead
 	}
-	if err := s.persist(next, s.blog, head); err != nil {
-		return nil, err
+	before := map[string]*Article{}
+	if previous != nil {
+		before[name] = previous
 	}
-	return &article, nil
+	changes := changesBetween(before, map[string]*Article{name: &article})
+	if err := s.persist(next, s.blog, head); err != nil {
+		return nil, nil, err
+	}
+	return &article, changes, nil
 }
 
 func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, expected string) (*Article, error) {
@@ -439,14 +451,21 @@ func (s *Store) writeBlob(source io.Reader, ext string) (string, error) {
 // Refresh publishes only enabled notes. Removed sources are withdrawn; the
 // original ID and publication date policy are retained for re-publication.
 func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, saved *vault.SavedNote) error {
+	_, err := s.RefreshWithChanges(v, renames, head, saved)
+	return err
+}
+
+// RefreshWithChanges reports only public transitions. Renames and private
+// YAML/comment edits keep the same revision and produce no event.
+func (s *Store) RefreshWithChanges(v *vault.Vault, renames map[string]string, head string, saved *vault.SavedNote) ([]ArticleChange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.articles) == 0 {
-		return nil
+		return nil, nil
 	}
 	snapshot, err := v.Scan()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	next := cloneMap(s.articles)
 	for old, name := range renames {
@@ -464,7 +483,7 @@ func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, 
 		var expected string
 		if saved != nil && saved.Path == name {
 			if snapshot.Files[name] == nil || saved.Revision == "" {
-				return vault.ErrConflict
+				return nil, vault.ErrConflict
 			}
 			expected = saved.Revision
 		}
@@ -476,11 +495,15 @@ func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, 
 		}
 		article, err := s.copy(v, snapshot, previous, expected)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		next[name] = article
 	}
-	return s.persist(next, s.blog, head)
+	changes := changesBetween(s.articles, next)
+	if err := s.persist(next, s.blog, head); err != nil {
+		return nil, err
+	}
+	return changes, nil
 }
 
 func (s *Store) Head() string {

@@ -44,3 +44,19 @@
   <a href="#journal-top">回到顶部 ↑</a>
 </footer>
 {{end}}
+
+{{define "journal-widgets"}}{{range .}}{{$widget := .}}
+<section class="journal-widget journal-widget-{{.Type}}">
+  {{with .Title}}<h2>{{.}}</h2>{{end}}
+  {{if eq .Type "author"}}{{with .Author}}<div class="journal-widget-author">
+    {{with .AvatarURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+    {{with .Name}}<strong>{{.}}</strong>{{end}}
+    {{with .Bio}}<div class="journal-widget-bio">{{.}}</div>{{end}}
+    {{with .URL}}<a href="{{.}}">了解更多 →</a>{{end}}
+  </div>{{end}}
+  {{else if eq .Type "recent-posts"}}<ul>{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a>{{if $widget.ShowDate}}<time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "tag-cloud"}}<ul class="journal-widget-terms">{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "categories"}}<ul class="journal-widget-terms">{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{end}}
+</section>
+{{end}}{{end}}

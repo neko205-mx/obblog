@@ -70,6 +70,9 @@ func (p BlogPage) Summary() PageSummary {
 	return PageSummary{p.Slug, p.Title, p.CreatedAt, p.UpdatedAt, p.revision(), PageURL(p.Slug), p.Template}
 }
 
+// Revision exposes the page revision for committed page events.
+func (p BlogPage) Revision() string { return p.revision() }
+
 func (p BlogPage) revision() string {
 	// Include all editable fields and the server-generated timestamps so even an
 	// edit reverted to its old content doesn't make an earlier revision current.

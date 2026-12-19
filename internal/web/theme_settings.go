@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 
+	"obblog/internal/events"
 	"obblog/internal/publication"
 )
 
@@ -75,6 +76,7 @@ func (a *App) themeSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusInternalServerError, "主题设置保存失败，请检查磁盘空间与目录权限")
 			return
 		}
+		a.emitEvent(events.ThemeSettingsUpdated, t.info.ID, t.settingsRevision())
 	}
 	slices.Sort(t.warnings)
 	respond(w, map[string]any{

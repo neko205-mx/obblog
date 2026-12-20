@@ -128,12 +128,18 @@ type themeData struct {
 	FriendLinks            []markdown.FriendLink
 	ThemeAttr              template.HTMLAttr
 	Archive                *archiveData
-	Widgets                map[string][]themeWidget
+	widgets                *widgetResolver
 }
 
-// Slot returns the ordered widgets placed in a declared area. Prefer
-// {{range .Slot "post.after"}} when the area ID contains a dot.
-func (d themeData) Slot(name string) []themeWidget { return d.Widgets[name] }
+// Slot returns the widgets placed in a declared area, constructing that area
+// on first access. A template that never reads a slot pays no query or plugin
+// cost for it. Use this method for every area ID, including IDs with dots.
+func (d themeData) Slot(name string) []themeWidget {
+	if d.widgets == nil {
+		return nil
+	}
+	return d.widgets.slot(name)
+}
 
 func newThemeData(blog *publication.Blog) themeData {
 	if blog == nil {
@@ -417,7 +423,7 @@ func (a *App) validateTheme(t publicTheme) error {
 	trial := func(view string, fixture themeData) error {
 		q := newPublicQuery(map[string]*publication.Article{article.Path: article}, publication.DefaultBlog(), 0)
 		fixture.View = view
-		fixture.Widgets = sampleWidgets(t, post)
+		fixture.widgets = &widgetResolver{cache: sampleWidgets(t, post)}
 		t.bindNavigation(&fixture, q)
 		_, err := a.executeLayout(t, view, fixture, q)
 		return err
@@ -631,6 +637,16 @@ func (a *App) previewTheme(w http.ResponseWriter, r *http.Request) {
 	a.serveView(w, r, u, &t)
 }
 
+// HTML and the default widget editor must agree, even when an installed
+// theme or its settings can no longer be read. JSON projections stay separate.
+func (a *App) servingTheme(active string) (publicTheme, string) {
+	t, err := a.loadPublicTheme(active)
+	if err != nil {
+		return builtinPublicTheme, err.Error()
+	}
+	return t, ""
+}
+
 func (a *App) effectivePublicTheme() publicTheme {
 	if a.publications == nil {
 		return builtinPublicTheme
@@ -642,10 +658,8 @@ func (a *App) themeForRequest(q *PublicQuery, preview *publicTheme) publicTheme 
 	if preview != nil {
 		return *preview
 	}
-	if t, err := a.loadPublicTheme(q.blog.PublicTheme); err == nil {
-		return t
-	}
-	return builtinPublicTheme
+	t, _ := a.servingTheme(q.blog.PublicTheme)
+	return t
 }
 
 func (fields contentFields) summary(article *publication.Article, rendered *markdown.Result) themePost {

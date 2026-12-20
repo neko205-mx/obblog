@@ -23,14 +23,11 @@ func isViewFile(name string) bool {
 // broken template; readers get the next available layout, never partial HTML.
 func (a *App) renderView(view string, data themeData, t publicTheme, preview bool, q *PublicQuery) ([]byte, error) {
 	data.View = view
-	bind := func(theme publicTheme, navigation bool) {
-		q.postFields = theme.postFields
-		data.Widgets, _ = a.widgetsForTheme(theme, q, !preview)
-		if navigation {
-			theme.bindNavigation(&data, q)
-		}
-	}
-	bind(t, true)
+	// A page fallback changes only the layout: keep the original navigation
+	// and expose only slots declared by that theme and read by the fallback.
+	data.widgets = a.widgetSlots(q, t.widgetAreas, preview)
+	q.postFields = t.postFields
+	t.bindNavigation(&data, q)
 	entry := view
 	for t.info.ID != defaultPublicTheme {
 		body, err := a.executeLayout(t, entry, data, q)
@@ -58,7 +55,6 @@ func (a *App) renderView(view string, data themeData, t publicTheme, preview boo
 			page.Fields = t.pageFields.project(nil)
 			data.Page = &page
 		}
-		bind(t, false)
 	}
 	if _, ok := data.Menus["primary"]; !ok {
 		data.Menus["primary"] = pageLinks(q.blog.Pages)
@@ -144,7 +140,7 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 		return
 	}
 	if u.Path == "/" || u.Path == archivePath || u.Path == "/author" {
-		a.renderPostList(w, u.Path, u.RawQuery, preview)
+		a.renderPostList(w, r, u.Path, u.RawQuery, preview)
 		return
 	}
 	isDetail := split && value != "" && !strings.Contains(value, "/") && (prefix == "pages" || prefix == "posts")
@@ -156,7 +152,7 @@ func (a *App) serveView(w http.ResponseWriter, r *http.Request, u *url.URL, prev
 		fail(w, 400, "这个页面不接受查询参数")
 		return
 	}
-	q := a.publicQuery()
+	q := a.publicQueryWithContext(r.Context())
 	t := a.themeForRequest(q, preview)
 	q.postFields = t.postFields
 	if !isDetail {

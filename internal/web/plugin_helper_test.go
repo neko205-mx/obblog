@@ -119,6 +119,10 @@ func (c *helperConn) handleInvoke(raw json.RawMessage) (any, *helperRPCError) {
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, &helperRPCError{Code: "invalid_params", Message: "bad params"}
 	}
+	if file, err := os.OpenFile("invoked.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+		_, _ = file.WriteString(params.Capability + "\n")
+		_ = file.Close()
+	}
 	c.secrets = params.Secrets
 	var config struct {
 		Label     string `json:"label"`
@@ -233,6 +237,9 @@ func (c *helperConn) handleInvoke(raw json.RawMessage) (any, *helperRPCError) {
 		}
 		if json.Unmarshal(params.Input, &input) != nil || input.Event.Type == "" {
 			return nil, &helperRPCError{Code: "invalid_input", Message: "missing event"}
+		}
+		if input.Event.Type == "page.updated" {
+			return map[string]any{}, c.storageSet("last-page", params.Input)
 		}
 		value, found, rpcErr := c.storageGet("events")
 		if rpcErr != nil {
@@ -402,7 +409,7 @@ func testPluginManifest(timeoutMs int) string {
           {"value": "wrongid", "label": "错误编号"}, {"value": "memory", "label": "内存"}, {"value": "overlap", "label": "并发"}
         ]},
         {"id": "delayMs", "label": "延迟毫秒", "type": "number", "min": 0, "max": 3000, "default": 0},
-        {"id": "count", "label": "数量", "type": "number", "min": 1, "max": 60, "default": 2},
+        {"id": "count", "label": "数量", "type": "number", "integer": true, "min": 1, "max": 60, "default": 2},
         {"id": "marker", "label": "标记", "type": "text", "default": ""}
       ]
     },
@@ -486,6 +493,18 @@ func pluginStartedLog(t *testing.T, data, id string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func pluginInvokedCount(t *testing.T, data, id string) int {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(pluginStoreDir(t, data), "plugins", id, "invoked.log"))
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(strings.Fields(string(raw)))
 }
 
 func pluginStartedPIDs(t *testing.T, data, id string) []int {

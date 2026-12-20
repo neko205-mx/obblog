@@ -9,7 +9,7 @@ cp -R examples/themes/plain-journal data/themes/
 
 容器部署时将整个主题目录复制到容器的 `/data/themes/`。可参考 [Plain Journal](../examples/themes/plain-journal/theme.json) 的独立页面模板和 [Paper Notes](../examples/themes/paper-notes/theme.json) 的归档页。
 
-本文只说明当前可用的接口。阶段与 Sakura 验收清单见[主题开发框架计划](theme-framework-plan.md)，已知问题及建议见[整合审计](theme-framework-review.md)。
+本文只说明当前可用的接口。阶段与 Sakura 验收清单见[主题开发框架计划](theme-framework-plan.md)，整合前的复核记录见[整合审计](theme-framework-review.md)。
 
 ## 主题设置
 
@@ -108,9 +108,10 @@ export function mount({ root, signal, config, query, navigate }) {
 }
 ```
 
-- `window.OBTheme` 提供 `config`、`query`、`navigate`。配置递归冻结，含 `theme`、`revision`（清单中的主题版本）、`view`、`preview`、`options`、`media` 和 `modules`，每次换页更新。`query(path, params, {signal})` 只读[公开 API](publishing.md#公开查询与搜索)和公开菜单，参数单独编码，不带凭据，不跟随重定向。
+- `window.OBTheme` 提供 `config`、`query`、`navigate`。配置递归冻结，含 `theme`、`revision`（清单中的主题版本）、`view`、`preview`、`options`、`media` 和 `modules`，每次换页更新。`query(path, params, {signal})` 只读[公开 API](publishing.md#公开查询与搜索)、公开菜单和[插件端点](plugins.md#公开接口)，参数单独编码，不带凭据，不跟随重定向。
+- 多个模块入口并行导入，成功项按声明顺序挂载。单个入口导入或挂载失败不影响其余入口；相互依赖的功能应由同一个入口组织。
 - 监听 `document` 的 `page:ready`（首次挂载）、`page:leave`（旧页离开）、`page:loaded`（新页挂载），`event.detail` 包含 `root` 和 `config`。每页传入独立 `AbortSignal`，离开时取消请求、解除监听并执行模块返回的清理函数。
-- `navigate(url)` 与普通站内链接使用相同的局部换页流程，替换容器并更新标题、样式和历史记录。外链、下载、新窗口、修饰键点击、页内锚点以及标记 `data-ob-native` 的链接保留原生行为。缺失容器、主题版本或公开设置变化、请求失败时使用正常页面导航。交互预览不接管链接。
+- `navigate(url)` 与普通站内链接使用相同的局部换页流程，替换容器并更新标题、样式、历史记录、`body` 的 `id` 和模板声明的类名。保留运行时新增的类、`html` 上的访客偏好和容器外的播放器。外链、下载、新窗口、修饰键点击、页内锚点以及标记 `data-ob-native` 的链接保留原生行为。缺失容器、主题版本或公开设置变化、请求失败时使用正常页面导航。交互预览不接管链接。
 - [Paper Notes 示例模块](../examples/themes/paper-notes/assets/interaction.mjs)从下一页复用服务端文章卡片，搜索失败时保留归档入口。字号和配色只存于访客浏览器。在「主题设置 → 页脚 → 音频直链」填写可播放的 HTTPS 或站内音频地址，播放器由访客主动启动。整页刷新会重建播放器，局部换页不会。
 
 ## 视图和模板回退
@@ -180,7 +181,7 @@ export function mount({ root, signal, config, query, navigate }) {
 }
 ```
 
-内置区域 ID 包括 `head`、`post.before`、`post.after`、`sidebar`、`footer`、`body.end`，也可以声明其他 ID。区域不会自动插入页面，是否输出由模板决定。当前服务端会在执行布局之前构造所有已声明区域的组件，即使某页未使用该区域，也可能执行查询或调用插件。主题在模板中调用 `.Slot`：
+内置区域 ID 包括 `head`、`post.before`、`post.after`、`sidebar`、`footer`、`body.end`，也可以声明其他 ID。区域不会自动插入页面，是否输出由模板决定。模板首次读取某个区域时才构造组件。未执行的条件分支不触发查询或插件。主题在模板中调用 `.Slot`：
 
 | 区域 | 主题常用调用位置 | 说明 |
 | --- | --- | --- |
@@ -212,7 +213,7 @@ export function mount({ root, signal, config, query, navigate }) {
 {{template "widget-list" (.Slot "post.after")}}
 ```
 
-建议统一使用 `.Slot "区域 ID"`。当前也可以用 `.Widgets.sidebar` 读取简单名称；带点号或连字符的 ID 请用 `.Slot "post.before"` 或 `index .Widgets "post.before"`，不要写成 `.Widgets.post.before`。
+模板统一用 `.Slot "区域 ID"`，支持动态区域名、点号和连字符。未声明或为空的区域不输出组件。片段、外层模板和回退布局共享本次请求的站点组合和区域结果，重复读取不再次执行查询或调用插件，空结果和失败也会复用。
 
 组件数据都是结构化值，模板自行决定标记和样式：
 
@@ -226,17 +227,31 @@ export function mount({ root, signal, config, query, navigate }) {
 
 标题、名称、链接和文章条目由 `html/template` 转义。`Author.Bio` 由受支持的 Markdown 渲染为安全 HTML，模板可用 `{{.Bio}}` 输出；原始 HTML 节点不会进入结果。不要把组件字段拼成 HTML 字符串，也不要对用户输入使用 `template.HTML`。
 
-- 最近文章复用 M2 的公开查询和本次请求的查询预算；文章下线后立即消失。
+- 最近文章和模板共用公开快照及查询缓存。小工具另有每页 8 次未命中查询、100 行结果和 50,000 篇扫描的额度，不占用正文的 32 次、500 行、200,000 篇额度。两者合计最多 40 次、600 行、250,000 篇，以上只计算模板和组件的列表查询，不含页面自身的主列表及归档统计。超额时隐藏相应小工具。
 - 标签云和分类列表只统计已上线文章，按文章数排序。
 - 图片只接受站点图片或 HTTPS 地址，不接受主题包内路径，因为组件属于站点、会被其他主题复用。
 - 单个组件读取或查询失败时只隐藏该组件，正文和其他区域继续渲染。小工具配置文件损坏时后台明确报错，公开页仍保留正文；修复前不会重置或覆盖文件。
 - 在后台「小工具」页添加、排序、删除组件，填写标题和参数，最后整体保存。每个主题最多声明 16 个区域，每区最多 8 个组件，后台保存时全站合计最多 32 个组件，其他主题保留的组件也计入。最近文章填 1–20 的整数，标签和分类数量填 1–50 的整数。组合按站点保存在发布目录的 `widgets.json`。
 
-**编辑注意事项**
+**编辑与回退**
 
-- 保存完成前先不要继续编辑。收到 409 时草稿仍在，请先保留修改再重新读取。若返回 500 或连接中断，先核对站点和已保存配置，再决定是否重试；错误响应不一定表示旧配置未变。
-- 在其他标签页切换主题后，先保留草稿，再重新读取小工具。不同主题可能共享同一区域。检查展示效果时也请查看归档和 404：当前回退到内置布局的页面可能显示内置主题的页脚组件。
-- 主题清单失效时公开页面可回退到内置主题；若小工具页仍提示主题不可用，请先修复清单或在「外观」明确启用可用主题。
+- 读取、保存、切换主题期间暂时锁定组件编辑。保存前校验完整可见组合；校验、冲突或写盘失败不会提交本次修改。保存冲突（409）或重新读取失败时保留草稿，先复制所需修改再重新读取。网络中断时应先核对服务器上的结果。
+- 整站主题无法加载时，公开页使用内置主题。「小工具」显示已配置主题、实际生效主题和失败原因，默认编辑实际生效主题的区域。修复文件后重新读取即可。
+- 只有某一页面回退时，保留当前主题的导航和区域范围，内置布局只读取两者共用的区域。例如未声明 `footer` 的主题不会在归档或 404 中显示其他主题的页脚组件。
+
+### 小工具后台接口
+
+`GET /admin/api/widgets` 要求登录。返回 `active`（已配置）、`effective`（实际生效）、`fallbackReason`（有回退错误时）、`theme`（编辑目标）、`revision`、`areas`、`widgets`、`catalog` 和 `limits`。`usage.visible`、`usage.other`、`usage.total` 分别为当前可见区域、其他区域和全站的组件数。目录级提示见 `warnings`；按组件 ID 查看 `unavailable`（不可用原因）和 `runtimeErrors`（本进程最近的公开调用错误）。服务端预览跳过插件，不产生新的调用诊断。
+
+用 `PUT /admin/api/widgets` 提交 JSON（最多 1 MiB），例如：
+
+```json
+{"theme":"default","revision":"读取时的修订号","widgets":{"footer":[{"id":"bio","type":"author","title":"关于我","settings":{"name":"站长"}}],"post.after":[]}}
+```
+
+- 未提交的区域保留，显式 `[]` 清空该区域；只在保存时移除空组合，不删除其他主题的非空组合。单区最多 8 个；后台按全站 32 个限制编辑，存储结构上限为 32 个区域、64 个组件。成功返回新修订和组合。
+- 默认编辑实际生效主题，正文里的 `theme` 只作一致性检查。预配置另一主题时，**读取和提交都要显式加 `?theme=主题ID`**。同名区域属于站点，保存后其他使用该区域的主题也会立即看到修改。
+- 站点组合、已配置主题、生效主题或目标区域声明变化时返回 409。非法输入返回 400，存储损坏或写盘失败返回 500。已有的失效插件组件可原样保留、改标题、在区内排序或移除；不能借此新增未安装的类型或写入不符声明的新参数。
 
 ## 插件依赖与插件组件
 
@@ -279,9 +294,9 @@ export function mount({ root, signal, config, query, navigate }) {
 | `page.updated` | 独立页短地址 | 页面修订 |
 | `page.removed` | 独立页短地址 | 删除前修订 |
 
-事件字段为 `id`、`type`、`resourceId`、`revision` 和 `occurredAt`。主题切换成功提交后，先发送旧主题的 `theme.deactivated`，再发送新主题的 `theme.activated`。校验或存储失败、重复启用同一主题均不发送切换事件。独立页修改短地址时，`page.updated` 使用新短地址。
+事件字段为 `id`、`type`、`resourceId`、`revision` 和 `occurredAt`。主题切换成功提交后，先发送旧主题的 `theme.deactivated`，再发送新主题的 `theme.activated`。校验或存储失败、重复启用同一主题均不发送切换事件。独立页修改短地址时只发送一次 `page.updated`，`resourceId` 为新短地址，`previousId` 为原短地址。
 
-文章事件按发布副本的修订变化判断。当前 Typecho 导入不会发送 `post.published`，仅更换正文中同文案的站内链接目标也可能不产生 `post.updated`。不要把插件收到的事件次数当作站点文章总数；需要核对现状时使用[公开查询](publishing.md#公开查询与搜索)。
+文章事件按发布副本的修订变化判断。Typecho 导入成功提交后每篇新文发送一次 `post.published`。更换同文案链接指向的公开文章或片段会产生 `post.updated`；只改私有属性、注释、路径但不改公开结果，或目标文章自行上下线，不向引用它的文章发送更新通知。不要把插件收到的事件次数当作站点文章总数；需要核对现状时使用[公开查询](publishing.md#公开查询与搜索)。
 
 ## 文章查询与分页
 
@@ -399,7 +414,7 @@ export function mount({ root, signal, config, query, navigate }) {
 | --- | --- |
 | `text` / `textarea` | 字符串，分别最多 1024 字节、16 KiB |
 | `boolean` | `true` 或 `false` |
-| `number` | 有限数字，可用 `min`、`max` 限制范围，包含端点 |
+| `number` | 有限数字，可用 `min`、`max` 限制范围，包含端点。数量字段可声明 `integer: true` 只接受整数，默认允许小数 |
 | `select` | 字符串，必须匹配 `choices` 中一个选项。每项含唯一字符串 `value`（最多 256 字节）和 `label`，至少一项 |
 | `color` | 六位十六进制颜色，如 `#406c50` |
 | `url` | 空字符串、无凭据的 HTTPS 地址或以单个 `/` 开头的站内路径，最多 2048 字节 |

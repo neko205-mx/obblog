@@ -1,284 +1,230 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"reflect"
 
 	"obblog/internal/publication"
 )
 
+// widgetRevisionToken binds an editable widget draft to the site composition,
+// the actually active theme, and the target theme's area declarations. Theme
+// switches do not change widgets.json, so the store revision alone cannot
+// detect that an open draft now refers to another theme.
+func widgetRevisionToken(t publicTheme, activeTheme, effectiveTheme, storeRevision string) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", storeRevision, activeTheme, effectiveTheme, t.info.ID)
+	_ = json.NewEncoder(h).Encode(t.widgetAreas)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+type widgetEditorState struct {
+	Active         string                                  `json:"active"`
+	Theme          string                                  `json:"theme"`
+	Revision       string                                  `json:"revision"`
+	Areas          []widgetArea                            `json:"areas"`
+	Widgets        map[string][]publication.WidgetInstance `json:"widgets"`
+	Catalog        []widgetTypeDef                         `json:"catalog"`
+	Warnings       []string                                `json:"warnings"`
+	Unavailable    map[string]string                       `json:"unavailable"`
+	RuntimeErrors  map[string]string                       `json:"runtimeErrors"`
+	Usage          map[string]int                          `json:"usage"`
+	Limits         map[string]int                          `json:"limits"`
+	FallbackReason string                                  `json:"fallbackReason,omitempty"`
+	Effective      string                                  `json:"effective,omitempty"`
+}
+
+type widgetUpdate struct {
+	Revision string                                  `json:"revision"`
+	Theme    string                                  `json:"theme"`
+	Widgets  map[string][]publication.WidgetInstance `json:"widgets"`
+}
+
+// The query selects an explicit candidate on both GET and PUT. The body is
+// only a precondition, never permission to redirect a stale current draft.
 func (a *App) widgetSettings(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
-		t, ok := a.widgetsRequestTheme(w, r)
-		if !ok {
+	var input widgetUpdate
+	writing := r.Method == http.MethodPut
+	if writing {
+		var raw json.RawMessage
+		if !decodeSettingsJSON(w, r, &raw, 1<<20, "无效的小工具设置") {
 			return
 		}
-		stored, revision, err := a.publications.Widgets()
+		if decodeThemeJSON(raw, &input) != nil || input.Revision == "" || input.Theme == "" || input.Widgets == nil {
+			fail(w, 400, "请提供小工具、主题和修订号")
+			return
+		}
+	}
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	target := params.Get("theme")
+	if err != nil || len(params) > 0 && (len(params) != 1 || len(params["theme"]) != 1 || !publicThemeID.MatchString(target)) {
+		fail(w, 400, "无效的编辑目标")
+		return
+	}
+	active := a.publications.PublicTheme()
+	theme, reason := a.servingTheme(active)
+	effective := theme.info.ID
+	if target != "" && target != effective {
+		theme, err = a.loadPublicTheme(target)
 		if err != nil {
-			widgetStoreError(w, err)
+			if writing {
+				fail(w, 409, publication.ErrWidgetsConflict.Error())
+			} else {
+				fail(w, 400, "主题不可用："+err.Error())
+			}
 			return
 		}
-		catalog, warnings := a.widgetCatalog()
-		visible, widgetWarnings, err := a.visibleWidgets(t, stored, catalog)
-		if err != nil {
-			fail(w, http.StatusInternalServerError, "小工具配置无效："+err.Error())
-			return
-		}
-		a.respondWidgets(w, t, visible, revision, catalog, append(warnings, widgetWarnings...))
-		return
 	}
-	if r.Method != http.MethodPut {
-		w.Header().Set("Allow", "GET, PUT")
-		fail(w, http.StatusMethodNotAllowed, "不支持的请求方法")
-		return
-	}
-	var body json.RawMessage
-	if !decodeSettingsJSON(w, r, &body, 1<<20, "无效的小工具设置") {
-		return
-	}
-	var input struct {
-		Revision string                                  `json:"revision"`
-		Theme    string                                  `json:"theme"`
-		Widgets  map[string][]publication.WidgetInstance `json:"widgets"`
-	}
-	if decodeThemeJSON(body, &input) != nil || input.Revision == "" || input.Theme == "" || input.Widgets == nil {
-		fail(w, http.StatusBadRequest, "请提供小工具、主题和修订号")
-		return
-	}
-	t, err := a.loadPublicTheme(input.Theme)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "主题不可用："+err.Error())
-		return
-	}
-	stored, revision, err := a.publications.Widgets()
+	stored, rev, err := a.publications.Widgets()
 	if err != nil {
 		widgetStoreError(w, err)
 		return
 	}
-	if revision != input.Revision {
-		fail(w, http.StatusConflict, publication.ErrWidgetsConflict.Error())
+	token := widgetRevisionToken(theme, active, effective, rev)
+	if writing && (input.Theme != theme.info.ID || input.Revision != token) {
+		fail(w, 409, publication.ErrWidgetsConflict.Error())
 		return
+	}
+	declared := areaSet(theme.widgetAreas)
+	for id, list := range input.Widgets {
+		if !declared[id] || len(list) > publication.MaxWidgetsPerArea {
+			fail(w, 400, fmt.Sprintf("未声明的区域或组件过多：%q", id))
+			return
+		}
 	}
 	catalog, warnings := a.widgetCatalog()
-	declared := make(map[string]bool, len(t.widgetAreas))
-	for _, area := range t.widgetAreas {
-		declared[area.ID] = true
+	state := widgetEditorState{Active: active, Effective: effective, FallbackReason: reason, Theme: theme.info.ID, Revision: token,
+		Areas: append([]widgetArea{}, theme.widgetAreas...), Widgets: map[string][]publication.WidgetInstance{},
+		Catalog: catalog, Warnings: warnings, Unavailable: map[string]string{}, Usage: map[string]int{"visible": 0, "other": 0},
+		Limits: map[string]int{"areas": maxThemeWidgetAreas, "widgetsPerArea": publication.MaxWidgetsPerArea, "widgets": maxSiteWidgets},
 	}
-	merged := cloneWidgetInstanceMap(stored)
-	for area, list := range input.Widgets {
-		if !declared[area] {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("当前主题没有声明小工具区域 %q", area))
+	// The snapshot is private to this request. Normalize each visible area once,
+	// including omitted areas, but persist only explicitly submitted replacements.
+	ids := map[string]bool{}
+	for _, area := range theme.widgetAreas {
+		previous := stored[area.ID]
+		list, submitted := input.Widgets[area.ID]
+		if !submitted {
+			list = previous
+		}
+		visible := make([]publication.WidgetInstance, 0, len(list))
+		for _, item := range list {
+			clean, reason, err := a.editorWidget(item, previous, catalog)
+			if err != nil {
+				status := 500
+				if submitted {
+					status = 400
+				}
+				fail(w, status, fmt.Sprintf("小工具配置无效：区域 %s 的组件 %s：%v", area.ID, item.ID, err))
+				return
+			}
+			if reason != "" {
+				state.Unavailable[item.ID] = reason
+			} else if _, _, ok := publication.PluginWidgetType(item.Type); ok {
+				ids[item.ID] = true
+			}
+			visible = append(visible, clean)
+		}
+		state.Widgets[area.ID] = visible
+		if submitted {
+			stored[area.ID] = visible
+		}
+		state.Usage["visible"] += len(visible)
+	}
+	for id, list := range stored {
+		if !declared[id] {
+			state.Usage["other"] += len(list)
+		}
+	}
+	state.Usage["total"] = state.Usage["visible"] + state.Usage["other"]
+	state.RuntimeErrors = map[string]string{}
+	a.pluginMu.Lock()
+	for id := range ids {
+		if message := a.widgetErrors[id]; message != "" {
+			state.RuntimeErrors[id] = message
+		}
+	}
+	a.pluginMu.Unlock()
+	if writing {
+		if state.Usage["total"] > maxSiteWidgets {
+			fail(w, 400, fmt.Sprintf("全站最多放置 %d 个组件", maxSiteWidgets))
 			return
 		}
-		if len(list) > maxAreaWidgets {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("区域 %q 最多放置 %d 个组件", area, maxAreaWidgets))
+		// Re-resolve file-backed declarations immediately before commit. The store
+		// checks the configured theme and raw widget revision under the same lock.
+		current, _ := a.servingTheme(active)
+		check := current
+		if target != "" && target != current.info.ID {
+			check, err = a.loadPublicTheme(target)
+		}
+		if err != nil || token != widgetRevisionToken(check, active, current.info.ID, rev) {
+			fail(w, 409, publication.ErrWidgetsConflict.Error())
 			return
 		}
-		normalized, listWarnings, err := a.normalizeWidgetList(list, catalog, true)
+		next, err := a.publications.SetWidgets(rev, active, stored)
 		if err != nil {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("区域 %q：%v", area, err))
+			widgetStoreError(w, err)
 			return
 		}
-		warnings = append(warnings, listWarnings...)
-		merged[area] = normalized
+		state.Revision = widgetRevisionToken(theme, active, effective, next)
 	}
-	if err := validateWidgetIdentity(merged); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := validateWidgetCounts(merged); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	nextRevision, err := a.publications.SetWidgets(revision, merged)
-	if err != nil {
-		switch {
-		case errors.Is(err, publication.ErrWidgetsConflict):
-			fail(w, http.StatusConflict, err.Error())
-		case errors.Is(err, publication.ErrWidgetsTooLarge):
-			fail(w, http.StatusRequestEntityTooLarge, err.Error())
-		case errors.Is(err, publication.ErrInvalidWidgets):
-			fail(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, publication.ErrInvalidStore):
-			fail(w, http.StatusInternalServerError, "小工具配置文件格式无效，请修复后重试")
-		default:
-			log.Printf("save widgets: %v", err)
-			fail(w, http.StatusInternalServerError, "小工具设置保存失败，请检查磁盘空间与目录权限")
-		}
-		return
-	}
-	visible, widgetWarnings, err := a.visibleWidgets(t, merged, catalog)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "小工具配置无效："+err.Error())
-		return
-	}
-	a.respondWidgets(w, t, visible, nextRevision, catalog, append(warnings, widgetWarnings...))
+	respond(w, state)
 }
 
-func (a *App) widgetsRequestTheme(w http.ResponseWriter, r *http.Request) (publicTheme, bool) {
-	id := r.URL.Query().Get("theme")
-	if id == "" {
-		if a.publications == nil {
-			id = defaultPublicTheme
-		} else {
-			id = a.publications.PublicTheme()
+// An unavailable card may be reordered, renamed or removed. It is not a
+// way to create arbitrary new widget types or bypass input validation.
+func (a *App) editorWidget(item publication.WidgetInstance, previous []publication.WidgetInstance, catalog []widgetTypeDef) (publication.WidgetInstance, string, error) {
+	title, err := normalizeWidgetTitle(item.Title)
+	if err != nil {
+		return item, "", err
+	}
+	item.Title = title
+	def, ok := widgetTypeFromCatalog(catalog, item.Type)
+	if ok {
+		var values map[string]any
+		values, err = def.resolve(item.Settings)
+		if err == nil {
+			err = a.checkMedia(def.Fields, values)
+		}
+		if err == nil {
+			item.Settings = values
+			return item, def.Unavailable, nil
+		}
+	} else {
+		err = fmt.Errorf("未找到组件类型 %q", item.Type)
+	}
+	if _, _, plugin := publication.PluginWidgetType(item.Type); plugin {
+		for _, old := range previous {
+			if old.ID == item.ID && old.Type == item.Type && reflect.DeepEqual(old.Settings, item.Settings) {
+				if !ok {
+					return item, "插件未安装或能力不可用", nil
+				}
+				return item, "组件设置与插件当前声明不符", nil
+			}
 		}
 	}
-	t, err := a.loadPublicTheme(id)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "主题不可用："+err.Error())
-		return publicTheme{}, false
-	}
-	return t, true
+	return item, "", err
 }
 
 func widgetStoreError(w http.ResponseWriter, err error) {
-	if errors.Is(err, publication.ErrInvalidStore) {
-		fail(w, http.StatusInternalServerError, "小工具配置文件格式无效，请修复后重试")
-		return
+	switch {
+	case errors.Is(err, publication.ErrWidgetsConflict):
+		fail(w, 409, err.Error())
+	case errors.Is(err, publication.ErrWidgetsTooLarge):
+		fail(w, 413, err.Error())
+	case errors.Is(err, publication.ErrInvalidWidgets):
+		fail(w, 400, err.Error())
+	case errors.Is(err, publication.ErrInvalidStore):
+		fail(w, 500, "小工具配置文件格式无效，请修复后重试")
+	default:
+		log.Printf("widget store: %v", err)
+		fail(w, 500, "小工具配置读写失败，请检查磁盘空间与目录权限")
 	}
-	log.Printf("read widgets: %v", err)
-	fail(w, http.StatusInternalServerError, "无法读取小工具配置")
-}
-
-func cloneWidgetInstanceMap(source map[string][]publication.WidgetInstance) map[string][]publication.WidgetInstance {
-	out := make(map[string][]publication.WidgetInstance, len(source))
-	for area, list := range source {
-		copied := make([]publication.WidgetInstance, len(list))
-		for i, item := range list {
-			settings := make(map[string]any, len(item.Settings))
-			for key, value := range item.Settings {
-				settings[key] = value
-			}
-			copied[i] = publication.WidgetInstance{ID: item.ID, Type: item.Type, Title: item.Title, Settings: settings}
-		}
-		out[area] = copied
-	}
-	return out
-}
-
-// normalizeWidgetList validates one area's widgets. A widget backed by a
-// plugin that is not installed keeps its stored shape with a warning instead of
-// making the admin editor or other widgets unusable; live rendering hides it.
-func (a *App) normalizeWidgetList(list []publication.WidgetInstance, catalog []widgetTypeDef, strict bool) ([]publication.WidgetInstance, []string, error) {
-	out := make([]publication.WidgetInstance, 0, len(list))
-	var warnings []string
-	for i, item := range list {
-		if !widgetInstanceID.MatchString(item.ID) {
-			return nil, nil, fmt.Errorf("第 %d 个组件的标识无效", i+1)
-		}
-		def, ok := widgetTypeFromCatalog(catalog, item.Type)
-		if !ok {
-			if !isPluginWidgetType(item.Type) {
-				return nil, nil, fmt.Errorf("第 %d 个组件的类型 %q 不存在", i+1, item.Type)
-			}
-			title, err := normalizeWidgetTitle(item.Title)
-			if err != nil {
-				return nil, nil, fmt.Errorf("第 %d 个组件：%w", i+1, err)
-			}
-			settings := item.Settings
-			if settings == nil {
-				settings = map[string]any{}
-			}
-			raw, err := json.Marshal(settings)
-			if err != nil || len(raw) > maxWidgetSettings {
-				return nil, nil, fmt.Errorf("第 %d 个组件设置无效或过大", i+1)
-			}
-			out = append(out, publication.WidgetInstance{ID: item.ID, Type: item.Type, Title: title, Settings: settings})
-			warnings = append(warnings, fmt.Sprintf("组件 %s 引用的插件不可用，公开页将隐藏该组件", item.ID))
-			continue
-		}
-		title, err := normalizeWidgetTitle(item.Title)
-		if err != nil {
-			return nil, nil, fmt.Errorf("第 %d 个组件：%w", i+1, err)
-		}
-		settings, err := def.resolve(item.Settings)
-		if err == nil {
-			err = a.checkMedia([]themeSettingsField(def.Fields), settings)
-		}
-		if err != nil {
-			if !strict && def.Plugin != "" {
-				rawSettings := item.Settings
-				if rawSettings == nil {
-					rawSettings = map[string]any{}
-				}
-				out = append(out, publication.WidgetInstance{ID: item.ID, Type: item.Type, Title: title, Settings: rawSettings})
-				warnings = append(warnings, fmt.Sprintf("组件 %s 的设置与插件当前声明不符，公开页将隐藏该组件", item.ID))
-				continue
-			}
-			return nil, nil, fmt.Errorf("第 %d 个组件设置无效：%w", i+1, err)
-		}
-		out = append(out, publication.WidgetInstance{ID: item.ID, Type: item.Type, Title: title, Settings: settings})
-		if def.Unavailable != "" {
-			warnings = append(warnings, fmt.Sprintf("组件 %s 使用的插件不可用（%s），公开页将隐藏该组件", item.ID, def.Unavailable))
-		}
-	}
-	return out, warnings, nil
-}
-
-func validateWidgetIdentity(areas map[string][]publication.WidgetInstance) error {
-	seen := map[string]bool{}
-	for _, list := range areas {
-		for _, item := range list {
-			if seen[item.ID] {
-				return fmt.Errorf("组件标识 %q 重复", item.ID)
-			}
-			seen[item.ID] = true
-		}
-	}
-	return nil
-}
-
-func validateWidgetCounts(areas map[string][]publication.WidgetInstance) error {
-	total := 0
-	for _, list := range areas {
-		if len(list) > maxAreaWidgets {
-			return fmt.Errorf("每个区域最多放置 %d 个组件", maxAreaWidgets)
-		}
-		total += len(list)
-	}
-	if total > maxSiteWidgets {
-		return fmt.Errorf("小工具总数不能超过 %d 个", maxSiteWidgets)
-	}
-	return nil
-}
-
-// visibleWidgets projects only the current theme's declared areas. Stored
-// widgets for other themes stay untouched in widgets.json.
-func (a *App) visibleWidgets(t publicTheme, stored map[string][]publication.WidgetInstance, catalog []widgetTypeDef) (map[string][]publication.WidgetInstance, []string, error) {
-	visible := make(map[string][]publication.WidgetInstance, len(t.widgetAreas))
-	var warnings []string
-	for _, area := range t.widgetAreas {
-		list, areaWarnings, err := a.normalizeWidgetList(stored[area.ID], catalog, false)
-		if err != nil {
-			return nil, nil, fmt.Errorf("区域 %q：%w", area.ID, err)
-		}
-		if list == nil {
-			list = []publication.WidgetInstance{}
-		}
-		visible[area.ID] = list
-		warnings = append(warnings, areaWarnings...)
-	}
-	return visible, warnings, nil
-}
-
-func (a *App) respondWidgets(w http.ResponseWriter, t publicTheme, widgets map[string][]publication.WidgetInstance, revision string, catalog []widgetTypeDef, warnings []string) {
-	areas := append([]widgetArea{}, t.widgetAreas...)
-	if warnings == nil {
-		warnings = []string{}
-	}
-	respond(w, map[string]any{
-		"theme":    t.info.ID,
-		"revision": revision,
-		"areas":    areas,
-		"widgets":  widgets,
-		"catalog":  catalog,
-		"warnings": warnings,
-		"limits": map[string]int{
-			"areas": maxThemeWidgetAreas, "widgetsPerArea": maxAreaWidgets, "widgets": maxSiteWidgets,
-		},
-	})
 }

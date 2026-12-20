@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"obblog/internal/events"
+	"obblog/internal/publication"
 )
 
 const (
@@ -33,8 +34,6 @@ const (
 )
 
 var (
-	pluginIDPattern          = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	pluginCapabilityPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})?$`)
 	pluginExecPath           = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_./-]{0,127}$`)
 	pluginSecretPattern      = regexp.MustCompile(`^[a-z][A-Za-z0-9_]{0,63}$`)
 	pluginKindVersions       = map[string]int{pluginKindCards: 1, pluginKindJSON: 1, pluginKindEvent: 1}
@@ -164,7 +163,7 @@ func parsePluginManifest(id string, raw []byte) (pluginManifest, error) {
 	if err := decodeThemeJSON(raw, &manifest); err != nil {
 		return manifest, fmt.Errorf("plugin.json: %w", err)
 	}
-	if !pluginIDPattern.MatchString(id) {
+	if !publication.ValidPluginID(id) {
 		return manifest, errors.New("插件 ID 无效")
 	}
 	if strings.TrimSpace(manifest.Name) == "" || len(manifest.Name) > 160 || strings.TrimSpace(manifest.Version) == "" || len(manifest.Version) > 40 || len(manifest.Description) > 1000 {
@@ -197,7 +196,7 @@ func parsePluginManifest(id string, raw []byte) (pluginManifest, error) {
 	}
 	capabilities := map[string]pluginCapability{}
 	for _, capability := range manifest.Capabilities {
-		if !pluginCapabilityPattern.MatchString(capability.ID) {
+		if !publication.ValidCapabilityID(capability.ID) {
 			return manifest, fmt.Errorf("无效的插件能力标识 %q", capability.ID)
 		}
 		if _, exists := capabilities[capability.ID]; exists {
@@ -241,7 +240,7 @@ func parsePluginManifest(id string, raw []byte) (pluginManifest, error) {
 	endpointIDs := map[string]bool{}
 	apiCapabilities := map[string]bool{}
 	for _, endpoint := range manifest.API {
-		if !pluginIDPattern.MatchString(endpoint.ID) || endpointIDs[endpoint.ID] || len(endpoint.Description) > 500 {
+		if !publication.ValidPluginID(endpoint.ID) || endpointIDs[endpoint.ID] || len(endpoint.Description) > 500 {
 			return manifest, fmt.Errorf("无效或重复的插件接口 %q", endpoint.ID)
 		}
 		capability, ok := capabilities[endpoint.Capability]
@@ -261,7 +260,7 @@ func validateThemePluginDependencies(deps []themePluginDependency) error {
 	seen := map[string]bool{}
 	for _, dep := range deps {
 		key := dep.ID + "\x00" + dep.Capability
-		if !pluginIDPattern.MatchString(dep.ID) || !pluginCapabilityPattern.MatchString(dep.Capability) || dep.Version < 1 || dep.Required == nil || seen[key] {
+		if !publication.ValidPluginID(dep.ID) || !publication.ValidCapabilityID(dep.Capability) || dep.Version < 1 || dep.Required == nil || seen[key] {
 			return fmt.Errorf("无效或重复的插件依赖 %q", dep.ID)
 		}
 		seen[key] = true
@@ -291,7 +290,7 @@ func (a *App) pluginCatalog() ([]pluginEntry, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() && pluginIDPattern.MatchString(entry.Name()) {
+		if entry.IsDir() && publication.ValidPluginID(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

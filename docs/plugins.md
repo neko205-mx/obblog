@@ -34,7 +34,7 @@ data/plugins/local-playlist/
     {
       "id": "playlist.read", "kind": "cards.list", "version": 1, "label": "歌单卡片",
       "input": [
-        {"id": "limit", "label": "显示数量", "type": "number", "min": 1, "max": 20, "default": 5}
+        {"id": "limit", "label": "显示数量", "type": "number", "integer": true, "min": 1, "max": 20, "default": 5}
       ]
     },
     {"id": "stats.read", "kind": "json.read", "version": 1, "label": "发布统计"},
@@ -92,7 +92,7 @@ python3 -m http.server 8765 --directory examples/plugins/local-playlist
 3. 勾选「启用插件」并点「保存插件设置」。也可以只授权不启用，或随时停用；停用会停止正在运行的进程，但保留配置、密钥、数据和授权状态。
 4. 在后台「小工具」选择当前主题提供的区域，添加「歌单卡片」，填写显示数量并保存。打开实际使用该区域的公开页面查看卡片。也可请求 `GET /api/plugins/local-playlist/playlist?limit=2`，先确认数据源能返回内容。
 
-若数据接口正常但页面没有卡片，依次检查：插件是否已授权并启用、当前主题是否输出相应区域和 `.Cards`、是否正在查看后台预览。「插件」页重新读取后可查看最近错误。保存完成前不要继续修改同一张插件卡片。
+若数据接口正常但页面没有卡片，依次检查：插件是否已授权并启用、当前主题是否输出相应区域和 `.Cards`、是否正在查看后台预览。「插件」页重新读取后可查看最近错误。保存时锁定当前插件的配置、开关与密钥，仍可编辑其他卡片；重新读取目录时锁定全部卡片。
 
 插件设置按当前站点和插件 ID 隔离保存在发布目录。配置保存按修订号检查冲突；过期保存返回冲突并保留编辑草稿。密钥写入后不会在后台响应、草稿或公开页面中回显，只能重新填写或勾选「清除已保存的密钥」。插件配置、密钥、事件数据和名称都保存在数据目录中，备份整个数据目录即可带上插件状态；换主题、停用插件或删除插件目录都不会删除这些数据。
 
@@ -117,7 +117,7 @@ python3 -m http.server 8765 --directory examples/plugins/local-playlist
 
 `cards.list` 能力会作为小工具类型出现在「小工具」页，类型 ID 为 `plugin:<插件ID>:<能力ID>`，可直接添加、排序、填写该能力的输入字段并随站点保存。不具备该能力或未安装的插件不会出现在目录中。已配置的组件仍保留，恢复插件后可以继续使用；确认不再需要时才删除并保存。插件停用、未授权、崩溃、超时或返回无效数据时，只有该组件隐藏，正文和其他组件继续渲染；插件恢复后重新启用或再次访问即可重新显示。服务端主题预览跳过插件卡片，不代表插件失效。预览中的主题脚本仍可请求公开 API；这些请求独立于服务端模板预览。
 
-无参数的卡片能力请显式写 `"input": []`。清单允许省略 `input`，但当前小工具编辑器在这种情况下可能无法添加或打开卡片。插件停用时，目录中仍可能列出其能力，显示在列表里不代表可以运行。
+无参数卡片可省略 `input` 或写 `"input": []`，不能写 `null`。小工具目录统一返回 `fields: []`。表示数量的数字字段请设置 `integer: true`，小工具和公开接口均拒绝小数。插件停用时，目录中仍可能列出其能力，显示在列表里不代表可以运行。
 
 卡片能力在小工具中提供 `.Cards` 列表，每项有 `Title`、`URL`、`Image`、`Meta`，全部按纯文本由 `html/template` 转义：
 
@@ -131,7 +131,7 @@ python3 -m http.server 8765 --directory examples/plugins/local-playlist
 </ul>{{end}}
 ```
 
-[Plain Journal](../examples/themes/plain-journal/partials/chrome.html)和[Paper Notes](../examples/themes/paper-notes/partials/chrome.html)都声明了 `local-playlist` 的可选依赖，并用同一份小工具组合在不同布局中显示卡片。目前每轮组件构造最多尝试调用 8 次插件组件。即使模板不输出某区域，服务端也可能先构造该区域的组件；回退到内置布局时会重新计数。
+[Plain Journal](../examples/themes/plain-journal/partials/chrome.html)和[Paper Notes](../examples/themes/paper-notes/partials/chrome.html)都声明了 `local-playlist` 的可选依赖，并用同一份小工具组合在不同布局中显示卡片。只有模板实际读取的插槽才会调用插件。重复读取同一区域复用结果；主布局、片段和回退共用每次渲染最多 8 次尝试、5 秒总时间预算。请求取消或额度用尽时不再发起后续卡片调用。
 
 ## 公开接口
 
@@ -155,7 +155,11 @@ GET /api/plugins/local-playlist/stats
 
 **事件是尽力通知，不是持久化日志。** 分发器只在进程内记住最近 8192 个已接受的事件 ID，入队前即登记。队列满、处理失败或服务重启，不会自动重试或补发。相同资源的不同提交可以有不同的事件 ID。示例插件的 `stats` 是已处理的发布、更新和下线事件次数，不能用来还原完整历史或当前文章总数；[文章事件覆盖范围](themes.md#主题事件)也会影响计数。
 
-事件按名称对应到原能力，调用输入为：
+在后台「插件」点「重新读取」，或登录后通过 `GET /admin/api/plugins` 的 `events` 查看当前应用实例的累计计数：`dropped` 统计队列已满时丢弃的事件，`delivered` 和 `failed` 统计处理成功和失败的插件调用。同一事件可以有多个订阅者，也可以没有。这些计数不持久化。需要准确的文章数时使用 `GET /api/stats` 对账。
+
+独立页改短地址时，`page.updated` 额外携带 `previousId`。例如 `{"event":{"type":"page.updated","resourceId":"about-us","previousId":"about","id":"...","revision":"...","occurredAt":"..."}}`。处理器可据此清理旧地址；无需推断发生了删除和新建。
+
+文章事件的调用输入示例：
 
 ```json
 {"event":{"id":"...","type":"post.published","resourceId":"...","revision":"...","occurredAt":"..."}}
@@ -205,7 +209,7 @@ M7 在受限 Wasm 和独立进程之间只选择并维护**独立进程 + 标准
 | 插件数量 | 32 |
 | 单次调用超时 | 清单 `timeoutMs`，100–5000 毫秒，默认 2000 |
 | 单插件并发 | 每个插件进程同时只处理 1 个调用；并发请求在各自超时内排队 |
-| 每轮组件构造的插件调用 | 8 次；回退重新绑定时另计 |
+| 每页插件小工具调用 | 最多 8 次，共 5 秒，含回退及排队 |
 | 事件队列 | 64 个，满时丢弃并记录日志 |
 | 请求 / 响应行 | 256 KiB / 512 KiB |
 | 地址空间（`RLIMIT_AS`，Linux） | 2 GiB |

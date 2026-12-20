@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -19,6 +19,7 @@ const (
 	MaxWidgetsTotal      = 64
 	maxWidgetsFileSize   = 512 << 10
 	maxWidgetSettingsLen = 64 << 10
+	MaxWidgetTitleBytes  = 120
 )
 
 var (
@@ -26,10 +27,7 @@ var (
 	ErrWidgetsTooLarge = errors.New("小工具配置超过 512 KiB")
 	ErrInvalidWidgets  = errors.New("无效的小工具配置")
 	widgetAreaPattern  = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+){0,3}$`)
-	// Built-in types are lowercase hyphenated names. Plugin widget types add
-	// the plugin and capability IDs in the host-owned "plugin:" namespace.
-	widgetTypePattern = regexp.MustCompile(`^(?:[a-z][a-z0-9-]{0,31}|plugin:[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})?)$`)
-	widgetIDPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	widgetIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // WidgetInstance is one site-owned widget placed in a theme slot. Theme
@@ -48,19 +46,21 @@ type widgetsRecord struct {
 	Areas   map[string][]WidgetInstance `json:"areas"`
 }
 
-func cloneWidgetAreas(source map[string][]WidgetInstance) map[string][]WidgetInstance {
-	if source == nil {
-		return nil
+func ValidWidgetArea(id string) bool { return widgetAreaPattern.MatchString(id) }
+
+// Both the persisted type and manifest refer to the same capability ID.
+func ValidCapabilityID(id string) bool {
+	first, second, dotted := strings.Cut(id, ".")
+	return ValidPluginID(first) && (!dotted || ValidPluginID(second))
+}
+
+func PluginWidgetType(typ string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(typ, "plugin:")
+	if !ok {
+		return "", "", false
 	}
-	out := make(map[string][]WidgetInstance, len(source))
-	for area, list := range source {
-		copied := make([]WidgetInstance, len(list))
-		for i, item := range list {
-			copied[i] = WidgetInstance{ID: item.ID, Type: item.Type, Title: item.Title, Settings: maps.Clone(item.Settings)}
-		}
-		out[area] = copied
-	}
-	return out
+	id, cap, sep := strings.Cut(rest, ":")
+	return id, cap, sep && ValidPluginID(id) && ValidCapabilityID(cap)
 }
 
 func validateWidgetAreas(areas map[string][]WidgetInstance) error {
@@ -70,12 +70,13 @@ func validateWidgetAreas(areas map[string][]WidgetInstance) error {
 	ids := map[string]bool{}
 	total := 0
 	for area, list := range areas {
-		if !widgetAreaPattern.MatchString(area) || len(list) > MaxWidgetsPerArea {
+		if !ValidWidgetArea(area) || list == nil || len(list) > MaxWidgetsPerArea {
 			return fmt.Errorf("%w：区域 %q 无效或组件过多", ErrInvalidWidgets, area)
 		}
 		total += len(list)
 		for _, item := range list {
-			if !widgetIDPattern.MatchString(item.ID) || ids[item.ID] || !widgetTypePattern.MatchString(item.Type) || len(item.Title) > 120 || !utf8.ValidString(item.Title) || item.Settings == nil {
+			_, _, plugin := PluginWidgetType(item.Type)
+			if !widgetIDPattern.MatchString(item.ID) || ids[item.ID] || (!plugin && !ValidPluginID(item.Type)) || len(item.Title) > MaxWidgetTitleBytes || !utf8.ValidString(item.Title) || item.Settings == nil {
 				return fmt.Errorf("%w：组件 %q 无效", ErrInvalidWidgets, item.ID)
 			}
 			ids[item.ID] = true
@@ -91,18 +92,18 @@ func validateWidgetAreas(areas map[string][]WidgetInstance) error {
 	return nil
 }
 
-func (s *Store) readWidgets() (map[string][]WidgetInstance, string, error) {
+func (s *Store) readWidgets() (widgetsRecord, error) {
 	var state widgetsRecord
 	found, err := s.readState(widgetsFile, &state, &state.Version)
 	if err != nil {
-		return nil, "", err
+		return widgetsRecord{}, err
 	}
 	if found {
 		if state.Nonce == "" || state.Areas == nil || validateWidgetAreas(state.Areas) != nil {
-			return nil, "", fmt.Errorf("%w：%s 缺少修订号或小工具记录无效", ErrInvalidStore, widgetsFile)
+			return widgetsRecord{}, fmt.Errorf("%w：%s 缺少修订号或小工具记录无效", ErrInvalidStore, widgetsFile)
 		}
 	}
-	return cloneWidgetAreas(state.Areas), s.widgetsRevision(state), nil
+	return state, nil
 }
 
 func (s *Store) widgetsRevision(state widgetsRecord) string {
@@ -112,20 +113,47 @@ func (s *Store) widgetsRevision(state widgetsRecord) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Widgets returns the site's composed widgets and the current revision.
+// Each read decodes a fresh, caller-owned snapshot. Rendering does not need
+// the editor's revision hash or a second deep copy of all settings.
+func (s *Store) WidgetSnapshot() (map[string][]WidgetInstance, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	state, err := s.readWidgets()
+	return state.Areas, err
+}
+
 func (s *Store) Widgets() (map[string][]WidgetInstance, string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.readWidgets()
+	state, err := s.readWidgets()
+	if err != nil {
+		return nil, "", err
+	}
+	if state.Areas == nil {
+		return map[string][]WidgetInstance{}, s.widgetsRevision(state), nil
+	}
+	return state.Areas, s.widgetsRevision(state), nil
 }
 
-// SetWidgets atomically replaces the widget composition after validating its
-// structure. Unknown widget types are rejected by the web layer before this.
-func (s *Store) SetWidgets(revision string, areas map[string][]WidgetInstance) (string, error) {
-	if err := validateWidgetAreas(areas); err != nil {
+// SetWidgets only stores nonempty areas. The configured theme and composition
+// are checked together with the replacement under the theme writer's lock.
+func (s *Store) SetWidgets(revision, active string, areas map[string][]WidgetInstance) (string, error) {
+	if areas == nil {
+		return "", ErrInvalidWidgets
+	}
+	nonempty := make(map[string][]WidgetInstance)
+	for id, list := range areas {
+		if !ValidWidgetArea(id) || list == nil {
+			return "", ErrInvalidWidgets
+		}
+		if len(list) > 0 {
+			nonempty[id] = list
+		}
+	}
+	if err := validateWidgetAreas(nonempty); err != nil {
 		return "", err
 	}
-	state := widgetsRecord{Version: schemaVersion, Nonce: rand.Text(), Areas: cloneWidgetAreas(areas)}
+	state := widgetsRecord{Version: schemaVersion, Nonce: rand.Text(), Areas: nonempty}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return "", err
@@ -135,12 +163,11 @@ func (s *Store) SetWidgets(revision string, areas map[string][]WidgetInstance) (
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, currentRevision, err := s.readWidgets()
-	_ = current
+	current, err := s.readWidgets()
 	if err != nil {
 		return "", err
 	}
-	if currentRevision != revision {
+	if s.blog.PublicTheme != active || s.widgetsRevision(current) != revision {
 		return "", ErrWidgetsConflict
 	}
 	if err := s.writeState(widgetsFile, state); err != nil {

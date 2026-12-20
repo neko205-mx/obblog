@@ -25,16 +25,6 @@ type pluginListResponse struct {
 	Limits  map[string]int    `json:"limits"`
 }
 
-type widgetStateForTest struct {
-	Theme    string                                  `json:"theme"`
-	Revision string                                  `json:"revision"`
-	Areas    []widgetArea                            `json:"areas"`
-	Widgets  map[string][]publication.WidgetInstance `json:"widgets"`
-	Catalog  []widgetTypeDef                         `json:"catalog"`
-	Warnings []string                                `json:"warnings"`
-	Limits   map[string]int                          `json:"limits"`
-}
-
 func pluginList(t *testing.T, h http.Handler) pluginListResponse {
 	t.Helper()
 	w := editRequest(h, "GET", "/admin/api/plugins", nil)
@@ -105,27 +95,14 @@ func updatePlugin(t *testing.T, h http.Handler, id string, authorized, enabled b
 	return view
 }
 
-func readWidgetsState(t *testing.T, h http.Handler, theme string) widgetStateForTest {
+func saveWidgets(t *testing.T, h http.Handler, theme string, widgets map[string]any) widgetEditorResponse {
 	t.Helper()
-	w := editRequest(h, "GET", "/admin/api/widgets?theme="+theme, nil)
-	if w.Code != 200 {
-		t.Fatalf("widgets state: %d %s", w.Code, w.Body.String())
-	}
-	var state widgetStateForTest
-	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
-		t.Fatal(err)
-	}
-	return state
-}
-
-func saveWidgets(t *testing.T, h http.Handler, theme string, widgets map[string]any) widgetStateForTest {
-	t.Helper()
-	state := readWidgetsState(t, h, theme)
-	w := editRequest(h, "PUT", "/admin/api/widgets", map[string]any{"revision": state.Revision, "theme": theme, "widgets": widgets})
+	state := widgetEditor(t, h, theme)
+	w := editRequest(h, "PUT", "/admin/api/widgets?theme="+theme, map[string]any{"revision": state.Revision, "theme": theme, "widgets": widgets})
 	if w.Code != 200 {
 		t.Fatalf("save widgets: %d %s", w.Code, w.Body.String())
 	}
-	var saved widgetStateForTest
+	var saved widgetEditorResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +471,7 @@ func TestPluginWidgetsPreviewAndNamespacedAPI(t *testing.T) {
 	h := testHandler(t, a)
 	first := publishForTest(t, a, "first.md", nil)
 	// Before authorization the catalog still describes the widget but marks it unavailable.
-	before := readWidgetsState(t, h, "plain-journal")
+	before := widgetEditor(t, h, "plain-journal")
 	foundPluginWidget := false
 	for _, def := range before.Catalog {
 		if def.ID == "plugin:testplugin:cards" {
@@ -509,7 +486,7 @@ func TestPluginWidgetsPreviewAndNamespacedAPI(t *testing.T) {
 	}
 	const secret = "SECRET_TOP_123"
 	enablePluginForTest(t, h, "testplugin", map[string]any{"label": "LABEL_SITE"}, map[string]string{"token": secret})
-	after := readWidgetsState(t, h, "plain-journal")
+	after := widgetEditor(t, h, "plain-journal")
 	for _, def := range after.Catalog {
 		if def.ID == "plugin:testplugin:cards" && def.Unavailable != "" {
 			t.Fatalf("enabled plugin widget still unavailable: %+v", def)
@@ -637,9 +614,9 @@ func TestPluginWidgetsPreviewAndNamespacedAPI(t *testing.T) {
 	if hidden.Code != 200 || !strings.Contains(hidden.Body.String(), "KEEP_WIDGET_BIO") || strings.Contains(hidden.Body.String(), "Card 1") {
 		t.Fatalf("disabled plugin widget not hidden cleanly: %d", hidden.Code)
 	}
-	disabledState := readWidgetsState(t, h, "plain-journal")
-	if len(disabledState.Warnings) == 0 || !strings.Contains(strings.Join(disabledState.Warnings, "；"), "插件") {
-		t.Fatalf("disabled plugin widget warning missing: %+v", disabledState.Warnings)
+	disabledState := widgetEditor(t, h, "plain-journal")
+	if disabledState.Unavailable["w-cards"] == "" || len(disabledState.Warnings) != 0 || len(disabledState.Unavailable) != 1 {
+		t.Fatalf("expected one card-specific warning: %v %v", disabledState.Unavailable, disabledState.Warnings)
 	}
 	if code, _, _ := requestJSON(t, a, "GET", "/api/plugins/testplugin/cards", nil); code != 503 {
 		t.Fatalf("disabled plugin API returned %d", code)
@@ -649,9 +626,9 @@ func TestPluginWidgetsPreviewAndNamespacedAPI(t *testing.T) {
 	if removed.Code != 200 || !strings.Contains(removed.Body.String(), "KEEP_WIDGET_BIO") || strings.Contains(removed.Body.String(), "Card 1") {
 		t.Fatalf("removed plugin broke public page: %d", removed.Code)
 	}
-	removedState := readWidgetsState(t, h, "plain-journal")
-	if len(removedState.Warnings) == 0 || !strings.Contains(strings.Join(removedState.Warnings, "；"), "不可用") {
-		t.Fatalf("removed plugin widget warning missing: %+v", removedState.Warnings)
+	removedState := widgetEditor(t, h, "plain-journal")
+	if removedState.Unavailable["w-cards"] == "" || len(removedState.Warnings) != 0 || len(removedState.Unavailable) != 1 {
+		t.Fatalf("expected one card-specific warning: %v %v", removedState.Unavailable, removedState.Warnings)
 	}
 	if w := editRequest(h, "GET", "/admin/api/plugins", nil); w.Code != 200 || strings.Contains(w.Body.String(), `"id":"testplugin"`) {
 		t.Fatalf("removed plugin still listed: %d %s", w.Code, w.Body.String())
@@ -663,8 +640,8 @@ func TestPluginWidgetsPreviewAndNamespacedAPI(t *testing.T) {
 	saveWidgets(t, h, "plain-journal", map[string]any{"sidebar": []any{
 		map[string]any{"id": "w-author", "type": "author", "title": "About", "settings": map[string]any{"bio": "KEEP_WIDGET_BIO"}},
 	}})
-	clean := readWidgetsState(t, h, "plain-journal")
-	if len(clean.Warnings) != 0 {
+	clean := widgetEditor(t, h, "plain-journal")
+	if len(clean.Warnings) != 0 || len(clean.Unavailable) != 0 {
 		t.Fatalf("stale widget warning remained: %+v", clean.Warnings)
 	}
 }
@@ -863,7 +840,7 @@ func TestPluginEventsPersistenceAndThemeSwitch(t *testing.T) {
 	if a.events.Publish(publishedEvent[0]) {
 		t.Fatal("duplicate event accepted by dispatcher")
 	}
-	time.Sleep(150 * time.Millisecond)
+	waitFor(t, 3*time.Second, func() bool { return a.pluginEventStats()["delivered"] == 1 })
 	if counts := eventsCount(); counts["post.published"] != 1 {
 		t.Fatalf("duplicate delivery changed plugin data: %v", counts)
 	}
@@ -919,7 +896,7 @@ func TestPluginEventsPersistenceAndThemeSwitch(t *testing.T) {
 	if republished := publishForTest(t, a, "first.md", nil); !republished.Enabled {
 		t.Fatal("publish with crashing event handler failed")
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, 3*time.Second, func() bool { return a.pluginEventStats()["failed"] == 1 })
 	if page := publicGet(a, "/"); page.Code != 200 {
 		t.Fatal("public page unavailable after event handler crash")
 	}
@@ -946,7 +923,7 @@ func TestPluginEventsPersistenceAndThemeSwitch(t *testing.T) {
 		if second.Enabled != true {
 			t.Fatal("second article not published")
 		}
-		time.Sleep(300 * time.Millisecond)
+		waitFor(t, 3*time.Second, func() bool { return a.pluginEventStats()["failed"] == 2 })
 		if err := os.Chmod(dataDir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -1000,6 +977,9 @@ func TestExamplePlaylistPluginEndToEnd(t *testing.T) {
 	}))
 	defer server.Close()
 	enablePluginForTest(t, h, "local-playlist", map[string]any{"source": server.URL}, map[string]string{"token": "EXAMPLE_PLAYLIST_TOKEN"})
+	if code, _, _ := requestJSON(t, a, "GET", "/api/plugins/local-playlist/playlist?limit=2.7", nil); code != 400 || requests.Load() != 0 {
+		t.Fatalf("fractional limit should be rejected before contacting the feed, got %d", code)
+	}
 	code, body, text := requestJSON(t, a, "GET", "/api/plugins/local-playlist/playlist?limit=2", nil)
 	if code != 200 || len(body["items"].([]any)) != 2 || !strings.Contains(text, "晨间歌单") || !strings.Contains(text, "雨夜电台") || strings.Contains(text, "手工小镇") {
 		t.Fatalf("example playlist API: %d %s", code, text)

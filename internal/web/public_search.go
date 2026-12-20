@@ -212,7 +212,7 @@ func buildSearchDocuments(ctx context.Context, q *PublicQuery, key searchIndexKe
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rendered, err := renderStandalone(page.Source, q.articles, key.formats[i])
+		rendered, err := q.renderStandalone(page.Source, key.formats[i])
 		if err != nil {
 			return nil, err
 		}

@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"obblog/internal/events"
+	"obblog/internal/publication"
 )
 
 const typechoEndpoint = "/admin/api/import/typecho"
@@ -62,14 +65,20 @@ func typechoRequest(t *testing.T, h http.Handler, endpoint, sql, checksum, origi
 func TestTypechoUploadPublishesOnlyEligiblePostsAndPreservesDate(t *testing.T) {
 	a, dir, _ := publishFixture(t)
 	h := testHandler(t, a)
+	recorder := &eventRecorder{}
+	a.events.Subscribe(recorder)
 	if w := typechoRequest(t, a.Handler(), typechoEndpoint+"/preview", sampleTypechoSQL, "", ""); w.Code != 401 {
 		t.Fatal("missing session accepted", w.Code)
 	}
 	if w := typechoRequest(t, h, typechoEndpoint+"/preview", sampleTypechoSQL, "", "https://other.invalid"); w.Code != 403 {
 		t.Fatal("cross-origin request accepted", w.Code)
 	}
+	baseline := recorder.count()
 	w := typechoRequest(t, h, typechoEndpoint+"/preview", sampleTypechoSQL, "", "")
 	p := decodePageResponse[typechoImportPlan](t, w, 200)
+	if got := recorder.since(baseline); len(got) != 0 {
+		t.Fatalf("preview emitted publication events: %+v", got)
+	}
 	if p.Summary.Ready != 2 || p.Summary.Skipped != 4 || len(p.Posts) != 2 || p.Posts[0].Path != "typecho/42.md" || p.Blocked != "" {
 		t.Fatalf("unexpected preview %+v", p)
 	}
@@ -87,6 +96,30 @@ func TestTypechoUploadPublishesOnlyEligiblePostsAndPreservesDate(t *testing.T) {
 	applied := decodePageResponse[typechoImportPlan](t, typechoRequest(t, h, typechoEndpoint+"/apply", sampleTypechoSQL, p.Checksum, ""), 200)
 	if applied.Summary.Imported != 2 || applied.Posts[0].Status != "imported" || !strings.HasPrefix(applied.Posts[0].URL, "/posts/") {
 		t.Fatalf("import failed: %+v", applied)
+	}
+	// A successful import is a publication fact and emits the same committed
+	// events as manual publishing.
+	got := recorder.since(baseline)
+	if len(got) != 2 {
+		t.Fatalf("import events: %+v", got)
+	}
+	snapshot := a.publications.Snapshot()
+	byResource := map[string]events.Event{}
+	for _, event := range got {
+		if event.Type != events.PostPublished || event.Revision == "" || byResource[event.ResourceID].ID != "" {
+			t.Fatalf("bad import event: %+v", event)
+		}
+		byResource[event.ResourceID] = event
+	}
+	for _, row := range applied.Posts {
+		article := snapshot[row.Path]
+		if article == nil || !article.Enabled {
+			t.Fatalf("imported copy missing for %s: %+v", row.Path, article)
+		}
+		event, ok := byResource[article.ID]
+		if !ok || event.Revision != article.Revision() || row.URL != publication.URL(article.ID) {
+			t.Fatalf("import event does not match committed copy %s: %+v / %+v", row.Path, event, article)
+		}
 	}
 	note, err := os.ReadFile(filepath.Join(dir, "typecho", "42.md"))
 	if err != nil || !strings.Contains(string(note), "tags: [typecho, Go]") || !strings.Contains(string(note), "categories: [技术]") {
@@ -108,7 +141,15 @@ func TestTypechoUploadPublishesOnlyEligiblePostsAndPreservesDate(t *testing.T) {
 	if already.Summary.Existing != 2 || already.Summary.Ready != 0 || already.Posts[0].URL != applied.Posts[0].URL {
 		t.Fatalf("reimport changes publication: %+v", already)
 	}
-	if _, err := a.publications.Set(a.vault, "typecho/42.md", false, nil, "", ""); err != nil {
+	baseline = recorder.count()
+	duplicate := decodePageResponse[typechoImportPlan](t, typechoRequest(t, h, typechoEndpoint+"/apply", sampleTypechoSQL, already.Checksum, ""), 200)
+	if duplicate.Summary.Imported != 0 || duplicate.Summary.Existing != 2 {
+		t.Fatalf("duplicate apply published again: %+v", duplicate)
+	}
+	if got := recorder.since(baseline); len(got) != 0 {
+		t.Fatalf("duplicate apply emitted events: %+v", got)
+	}
+	if _, _, err := a.publications.SetWithChanges(a.vault, "typecho/42.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	withdrawn := decodePageResponse[typechoImportPlan](t, typechoRequest(t, h, typechoEndpoint+"/preview", sampleTypechoSQL, "", ""), 200)
@@ -153,5 +194,28 @@ func TestTypechoGitImportPushesOneBatch(t *testing.T) {
 	}
 	if !strings.Contains(gitCmd(t, remote, "show", "main:typecho/42.md"), "旧站正文") {
 		t.Fatal("Git remote missing note")
+	}
+}
+
+func TestTypechoFailedPublicationEmitsNothing(t *testing.T) {
+	a, _, data := publishFixture(t)
+	h := testHandler(t, a)
+	plan := decodePageResponse[typechoImportPlan](t, typechoRequest(t, h, typechoEndpoint+"/preview", sampleTypechoSQL, "", ""), 200)
+	recorder := &eventRecorder{}
+	a.events.Subscribe(recorder)
+	// Block the final atomic rename even when the test runs as root.
+	if err := a.publications.SetPublicTheme("default"); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(pluginStoreDir(t, data), "publications.json")
+	if err := os.Rename(file, file+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0700); err != nil {
+		t.Fatal(err)
+	}
+	w := typechoRequest(t, h, typechoEndpoint+"/apply", sampleTypechoSQL, plan.Checksum, "")
+	if w.Code != 500 || recorder.count() != 0 || len(a.publications.Snapshot()) != 0 {
+		t.Fatal(w.Code, w.Body, recorder.snapshot())
 	}
 }

@@ -97,7 +97,9 @@
         <h2>小工具</h2>
         <span id="widgets-state" class="mode-badge" role="status"></span>
       </div>
+      <p id="widgets-theme" class="field-note" role="status"></p>
       <p class="field-note">区域由当前主题声明，组件顺序和设置属于站点。<span id="widget-limits"></span></p>
+      <p id="widgets-warnings" class="field-note" role="status" hidden></p>
       <p id="widgets-empty" class="field-note" hidden>当前主题没有声明小工具区域。安装或启用提供侧栏、文章底部等区域的主题后，可在这里组合组件。</p>
       <div id="widgets-areas"></div>
       <p id="widgets-error" class="settings-error" role="alert" hidden></p>
@@ -113,6 +115,7 @@
       </div>
       <p class="field-note">将插件目录手动放入数据目录的 plugins/ 下，再在这里授权并启用。主题只能声明插件依赖，不会自动安装或启动插件。停用会停止进程，但保留配置、密钥和数据。</p>
       <p id="plugins-empty" class="field-note" hidden>尚未安装插件。安装后点击重新读取。</p>
+      <p id="plugins-events" class="field-note" hidden></p>
       <div id="plugins-list"></div>
       <p id="plugins-error" class="settings-error" role="alert" hidden></p>
       <div class="settings-actions">

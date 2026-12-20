@@ -123,7 +123,7 @@ func TestMenuAPITargetsAndWithdrawal(t *testing.T) {
 			t.Fatal(link, err)
 		}
 	}
-	if _, err := a.publications.Set(a.vault, "first.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "first.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.publications.DeletePage(page.Slug, page.Summary().Revision); err != nil {

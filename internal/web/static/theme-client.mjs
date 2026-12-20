@@ -36,6 +36,17 @@ function region(doc) {
   return nodes.length === 1 ? nodes[0] : null;
 }
 
+// Import independent entries in parallel but mount in declaration order.
+async function load({ modules }) {
+  const results = await Promise.allSettled(modules.map(src => import(src)));
+  const ready = [];
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") ready.push(result.value);
+    else console.error("主题模块加载失败", modules[i], result.reason);
+  });
+  return ready;
+}
+
 function updateHead(next) {
   document.title = next.title;
   const selector = 'link[rel="stylesheet"],meta[name="description"],style';
@@ -50,7 +61,17 @@ function updateHead(next) {
 async function boot() {
   let config = readConfig(document), root = region(document), lifecycle, request, current = new URL(location.href);
   const emit = type => document.dispatchEvent(new CustomEvent(type, { detail: { config, root: root || document } }));
-  const load = data => Promise.all(data.modules.map(src => import(src)));
+  // Only server-rendered classes and the layout ID belong to the page.
+  // Keep classes added at runtime, the player and visitor preferences intact.
+  let layoutClasses = [...document.body.classList];
+  function updateBody(next) {
+    document.body.classList.remove(...layoutClasses);
+    layoutClasses = [...next.body.classList];
+    document.body.classList.add(...layoutClasses);
+    if (next.body.hasAttribute("id")) document.body.id = next.body.id;
+    else document.body.removeAttribute("id");
+  }
+
   function mount(modules, event) {
     lifecycle = new AbortController();
     const { signal } = lifecycle;
@@ -100,6 +121,7 @@ async function boot() {
       config = next;
       current = url;
       updateHead(doc);
+      updateBody(doc);
       mount(modules, "page:loaded");
       position(url, pop ? history.state?.obY || 0 : 0);
       return true;

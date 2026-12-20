@@ -35,6 +35,7 @@ type themeSettingsField struct {
 	Min         *float64              `json:"min,omitempty"`
 	Max         *float64              `json:"max,omitempty"`
 	MaxItems    *int                  `json:"maxItems,omitempty"`
+	Integer     bool                  `json:"integer,omitempty"`
 	Fields      []themeSettingsField  `json:"fields,omitempty"`
 }
 
@@ -146,8 +147,8 @@ func (f *themeSettingsField) validate(root *os.Root, child bool) error {
 	if !markdown.ValidFieldName(f.ID) || !validThemeLabel(f.Label) || len(f.Description) > 1000 || f.Default == nil {
 		return errors.New("请检查 id、label、description 和必填的 default")
 	}
-	if f.Type != "number" && (f.Min != nil || f.Max != nil) || f.Min != nil && f.Max != nil && *f.Min > *f.Max {
-		return errors.New("min 和 max 只适用于数字，且 min 不能大于 max")
+	if f.Type != "number" && (f.Min != nil || f.Max != nil || f.Integer) || f.Min != nil && f.Max != nil && *f.Min > *f.Max {
+		return errors.New("min、max 和 integer 只适用于数字，且 min 不能大于 max")
 	}
 	if f.Type == "select" {
 		if len(f.Choices) == 0 {
@@ -261,7 +262,7 @@ func (f themeSettingsField) resolveValue(root *os.Root, id string, v any, warnin
 		_, valid = v.(bool)
 	case "number":
 		n, ok := v.(float64)
-		valid = ok && !math.IsNaN(n) && !math.IsInf(n, 0) && (f.Min == nil || n >= *f.Min) && (f.Max == nil || n <= *f.Max)
+		valid = ok && !math.IsNaN(n) && !math.IsInf(n, 0) && (!f.Integer || n == math.Trunc(n)) && (f.Min == nil || n >= *f.Min) && (f.Max == nil || n <= *f.Max)
 	case "text":
 		valid = isString && len(s) <= 1024
 	case "textarea":

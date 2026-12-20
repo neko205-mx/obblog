@@ -84,10 +84,10 @@ func TestPublicationPreservesRawLineEndings(t *testing.T) {
 		}
 		writeMetadataNote(t, notes, "note.md", raw)
 		if i == 0 {
-			if _, err := s.Set(v, "note.md", true, nil, "", vault.Revision([]byte(raw))); err != nil {
+			if _, _, err := s.SetWithChanges(v, "note.md", true, nil, "", vault.Revision([]byte(raw))); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := s.Refresh(v, nil, "", nil); err != nil {
+		} else if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		a := s.Snapshot()["note.md"]
@@ -116,7 +116,7 @@ func TestPublicationFrontMatterCopiesSelectedFields(t *testing.T) {
 	writeMetadataNote(t, notes, name, source)
 	// Even an existing attachment isn't copied just because a YAML property links it.
 	writeMetadataNote(t, notes, "private.png", "not public")
-	a, err := s.Set(v, name, true, nil, "", noteRevision(t, v, name))
+	a, _, err := s.SetWithChanges(v, name, true, nil, "", noteRevision(t, v, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestPublicationFrontMatterCopiesSelectedFields(t *testing.T) {
 	if got := s.Snapshot()[name]; got.Title != a.Title || !reflect.DeepEqual(got.Tags, a.Tags) {
 		t.Fatal("live vault edit altered a published snapshot before refresh")
 	}
-	if err := s.Refresh(v, nil, "", nil); err != nil {
+	if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	next := s.Snapshot()[name]
@@ -153,7 +153,7 @@ func TestPublicationFrontMatterCopiesSelectedFields(t *testing.T) {
 		t.Fatal("refresh mutated an older snapshot")
 	}
 	writeMetadataNote(t, notes, name, strings.Replace(changed, "OTHER_PRIVATE_PROPERTY", "PRIVATE_ONLY_UPDATE", 1))
-	if err := s.Refresh(v, nil, "", nil); err != nil {
+	if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Snapshot()[name]; got.UpdatedAt != next.UpdatedAt {
@@ -161,7 +161,7 @@ func TestPublicationFrontMatterCopiesSelectedFields(t *testing.T) {
 	}
 	// Removing only a taxonomy changes the public snapshot too.
 	writeMetadataNote(t, notes, name, strings.Replace(changed, "categories: [生活]", "categories: []", 1))
-	if err := s.Refresh(v, nil, "", nil); err != nil {
+	if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Snapshot()[name]; len(got.Categories) != 0 || !got.UpdatedAt.After(next.UpdatedAt) {
@@ -175,13 +175,13 @@ func TestFrontMatterPublishedDatePrecedenceAndFallback(t *testing.T) {
 	writeDate := func(date string) { writeMetadataNote(t, notes, name, "---\ndate: "+date+"\n---\n# 正文标题\n") }
 	writeDate("2025-02-30")
 	start := time.Now()
-	a, err := s.Set(v, name, true, nil, "", noteRevision(t, v, name))
+	a, _, err := s.SetWithChanges(v, name, true, nil, "", noteRevision(t, v, name))
 	if err != nil || a.PublishedAt.Before(start) || a.PublishedAt.After(time.Now()) || a.Title != "正文标题" {
 		t.Fatalf("invalid date or title did not fall back: %v %+v", err, a)
 	}
 	for _, date := range []string{"2999-05-05", "not-a-date"} {
 		writeDate(date)
-		if err := s.Refresh(v, nil, "", nil); err != nil {
+		if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.Snapshot()[name]; !got.PublishedAt.Equal(a.PublishedAt) || got.Revised {
@@ -189,14 +189,14 @@ func TestFrontMatterPublishedDatePrecedenceAndFallback(t *testing.T) {
 		}
 	}
 	writeDate("2020-05-01T07:30:00+08:00")
-	if err := s.Refresh(v, nil, "", nil); err != nil {
+	if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Snapshot()[name]; got.PublishedAt.Format(time.RFC3339) != "2020-04-30T23:30:00Z" {
 		t.Fatalf("valid changed date was not applied: %v", got.PublishedAt)
 	}
 	admin := time.Date(2019, 1, 2, 3, 4, 0, 0, time.UTC)
-	if a, err := s.Set(v, name, true, &admin, "", ""); err != nil || !a.PublishedAt.Equal(admin) || a.UseFrontMatterDate {
+	if a, _, err := s.SetWithChanges(v, name, true, &admin, "", ""); err != nil || !a.PublishedAt.Equal(admin) || a.UseFrontMatterDate {
 		t.Fatalf("could not persist admin override: %v %+v", err, a)
 	}
 	writeDate("2018-07-07")
@@ -204,20 +204,20 @@ func TestFrontMatterPublishedDatePrecedenceAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.Refresh(v, nil, "", nil); err != nil {
+	if _, err := reopened.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !reopened.Snapshot()[name].PublishedAt.Equal(admin) {
 		t.Fatal("admin override was lost on refresh after reopen")
 	}
-	if _, err := reopened.Set(v, name, false, nil, "", ""); err != nil {
+	if _, _, err := reopened.SetWithChanges(v, name, false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := reopened.Set(v, name, true, nil, "", noteRevision(t, v, name)); err != nil || !a.PublishedAt.Equal(admin) {
+	if a, _, err := reopened.SetWithChanges(v, name, true, nil, "", noteRevision(t, v, name)); err != nil || !a.PublishedAt.Equal(admin) {
 		t.Fatalf("republication lost the override: %v %+v", err, a)
 	}
 	writeMetadataNote(t, notes, "filename.md", "---\ntitle: [invalid]\ndate: 2020-06-06\n---\nno heading")
-	if a, err := reopened.Set(v, "filename.md", true, &admin, "", noteRevision(t, v, "filename.md")); err != nil || !a.PublishedAt.Equal(admin) || a.Title != "filename" {
+	if a, _, err := reopened.SetWithChanges(v, "filename.md", true, &admin, "", noteRevision(t, v, "filename.md")); err != nil || !a.PublishedAt.Equal(admin) || a.Title != "filename" {
 		t.Fatalf("first publish ignored admin date or filename fallback: %v %+v", err, a)
 	}
 }

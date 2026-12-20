@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+	"obblog/internal/events"
 	"obblog/internal/publication"
 	"obblog/internal/typecho"
 	"obblog/internal/vault"
@@ -385,6 +386,7 @@ func (a *App) typechoImport(w http.ResponseWriter, r *http.Request, apply bool) 
 	byPath := map[string]*publication.Article{}
 	for _, article := range created {
 		byPath[article.Path] = article
+		a.emitEvent(events.PostPublished, article.ID, article.Revision())
 	}
 	for i := range plan.Posts {
 		if article := byPath[plan.Posts[i].Path]; article != nil {

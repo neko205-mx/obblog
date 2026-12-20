@@ -245,12 +245,17 @@ func (a *App) updateStandalonePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	page, err := a.publications.UpdatePage(r.PathValue("slug"), input, req.Revision)
+	original := r.PathValue("slug")
+	page, err := a.publications.UpdatePage(original, input, req.Revision)
 	if err != nil {
 		standaloneError(w, err)
 		return
 	}
-	a.emitEvent(events.PageUpdated, page.Slug, page.Revision())
+	if original != page.Slug && a.events != nil {
+		a.events.Publish(events.NewWithPrevious(events.PageUpdated, page.Slug, original, page.Revision()))
+	} else {
+		a.emitEvent(events.PageUpdated, page.Slug, page.Revision())
+	}
 	respond(w, theme.pageDetail(page))
 }
 
@@ -305,14 +310,13 @@ func (a *App) previewStandalonePage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := a.publicQuery()
+	q := a.publicQueryWithContext(r.Context())
 	theme := a.themeForRequest(q, nil)
 	if !a.pageFieldsInput(w, theme, &input) {
 		return
 	}
 	item, found := theme.pageTemplate(input.Template)
-	articles := q.articles
-	rendered, err := renderStandalone(input.Source, articles, item.Format)
+	rendered, err := q.renderStandalone(input.Source, item.Format)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "页面渲染失败")
 		return
@@ -590,20 +594,22 @@ func resolvePublished(entries map[string]*vault.Entry, target string) *vault.Ent
 // local URL, protocol-relative URL, or data URL is used as an image source.
 var standaloneImageSource = regexp.MustCompile(`<img src="([^"]*)"`)
 
-func renderStandalone(source string, articles map[string]*publication.Article, format string) (*markdown.Result, error) {
-	published := publishedNotes(articles)
+func (q *PublicQuery) renderStandalone(source, format string) (*markdown.Result, error) {
 	rendered, err := markdown.RenderWithOptions([]byte(source), "page/standalone.md", nil, markdown.RenderOptions{
 		FriendLinks: format == friendLinksFormat,
 		Resolve: func(from, target string, wiki bool) (*vault.Entry, error) {
 			// A standalone page lives outside the vault, so a wiki link without
 			// an extension must still find the article it names.
-			if entry := resolvePublished(published, target); entry != nil {
+			if q.notes == nil {
+				q.notes = publishedNotes(q.articles)
+			}
+			if entry := resolvePublished(q.notes, target); entry != nil {
 				return entry, nil
 			}
 			return nil, fs.ErrNotExist
 		},
 		NoteURL: func(name, fragment string) string {
-			target := articles[name]
+			target := q.articles[name]
 			if target == nil || !target.Enabled {
 				return ""
 			}
@@ -634,7 +640,7 @@ func (q *PublicQuery) pageData(slug string, theme publicTheme) (themeData, error
 			continue
 		}
 		item, _ := theme.pageTemplate(page.Template)
-		rendered, err := renderStandalone(page.Source, q.articles, item.Format)
+		rendered, err := q.renderStandalone(page.Source, item.Format)
 		if err != nil {
 			return themeData{}, err
 		}

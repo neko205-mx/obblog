@@ -234,3 +234,188 @@ func TestBatchAndDateEvents(t *testing.T) {
 		t.Fatalf("no-op date change emitted: %+v", got)
 	}
 }
+
+func TestPublicLinkTargetEvents(t *testing.T) {
+	a, dir, _ := publishFixture(t)
+	h := testHandler(t, a)
+	if err := os.WriteFile(filepath.Join(dir, "third.md"), []byte("# Third article\n\nThird body.\n\n## Section\n\nFragment."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recorder := &eventRecorder{}
+	a.events.Subscribe(recorder)
+	first := publishForTest(t, a, "first.md", nil)
+	second := publishForTest(t, a, "second.md", nil)
+	third := publishForTest(t, a, "third.md", nil)
+	baseline := recorder.count()
+	before := a.publications.Snapshot()["first.md"].Revision()
+	// Keep the visible link text, change only the public target.
+	raw, err := os.ReadFile(filepath.Join(dir, "first.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(raw), "[[second|Next article]]", "[[third|Next article]]", 1)
+	updated = strings.Replace(updated, "[next](second.md#Section)", "[next](third.md#Section)", 1)
+	if updated == string(raw) {
+		t.Fatal("fixture no longer contains the expected links")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "first.md"), []byte(updated), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := editRequest(h, "POST", "/admin/api/publications/refresh", nil); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	got := recorder.since(baseline)
+	if len(got) != 1 || got[0].Type != events.PostUpdated || got[0].ResourceID != first.ID || got[0].Revision == before || got[0].Revision != a.publications.Snapshot()["first.md"].Revision() {
+		t.Fatalf("link target change events: %+v", got)
+	}
+	before = got[0].Revision
+	body := decodePageResponse[struct{ HTML string }](t, publicGet(a, "/api"+first.URL), 200).HTML
+	if !strings.Contains(body, third.URL+"#section") || strings.Contains(body, second.URL) {
+		t.Fatalf("public link targets: %s", body)
+	}
+	baseline = recorder.count()
+	if w := editRequest(h, "POST", "/admin/api/publications/refresh", nil); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := recorder.since(baseline); len(got) != 0 {
+		t.Fatalf("no-op refresh emitted: %+v", got)
+	}
+
+	// Changing only the target fragment is also a public change.
+	baseline = recorder.count()
+	fragment := strings.Replace(updated, "third.md#Section", "third.md#Fragment", 1)
+	if fragment == updated {
+		t.Fatal("fragment target did not change")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "first.md"), []byte(fragment), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := editRequest(h, "POST", "/admin/api/publications/refresh", nil); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := recorder.since(baseline); len(got) != 1 || got[0].Type != events.PostUpdated || got[0].ResourceID != first.ID || got[0].Revision == before || got[0].Revision != a.publications.Snapshot()["first.md"].Revision() {
+		t.Fatalf("fragment change events: %+v", got)
+	}
+
+	// A target going offline changes the rendered link but is not a global
+	// update notification for every article that mentioned it.
+	baseline = recorder.count()
+	if w := editRequest(h, "PUT", "/admin/api/publication", map[string]any{"path": "third.md", "enabled": false}); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := editRequest(h, "POST", "/admin/api/publications/refresh", nil); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, event := range recorder.since(baseline) {
+		if event.ResourceID == first.ID && event.Type == events.PostUpdated {
+			t.Fatalf("target withdrawal updated the linking article: %+v", event)
+		}
+	}
+}
+
+func TestPageRenameDeliveredToPlugin(t *testing.T) {
+	a, _, data := publishFixture(t)
+	h := testHandler(t, a)
+	installTestPlugin(t, data, "rename", 1500)
+	manifest := strings.Replace(testPluginManifest(1500), "post.updated", "page.updated", 1)
+	if err := os.WriteFile(filepath.Join(data, "plugins", "rename", "plugin.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	enablePluginForTest(t, h, "rename", nil, nil)
+	recorder := &eventRecorder{}
+	a.events.Subscribe(recorder)
+	created := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, map[string]string{"slug": "about", "title": "About", "source": "## About"}), 201)
+	baseline := recorder.count()
+	renamed := decodePageResponse[pageDetail](t, editRequest(h, "PUT", pagesAPI+"/about", map[string]any{
+		"slug": "about-2", "title": "About", "source": "## About", "revision": created.Revision,
+	}), 200)
+	got := recorder.since(baseline)
+	if len(got) != 1 || got[0].Type != events.PageUpdated || got[0].ResourceID != renamed.Slug || got[0].PreviousID != "about" || got[0].Revision != renamed.Revision {
+		t.Fatalf("page rename event: %+v", got)
+	}
+	if publicGet(a, "/pages/about").Code != 404 || publicGet(a, "/pages/about-2").Code != 200 {
+		t.Fatal("renamed page addresses are wrong")
+	}
+	waitFor(t, 3*time.Second, func() bool { return a.pluginEventStats()["delivered"] == 1 })
+	wire, found, err := a.publications.PluginDataGet("rename", "last-page")
+	if err != nil || !found {
+		t.Fatal(wire, err)
+	}
+	event := wire.(map[string]any)["event"].(map[string]any)
+	if event["previousId"] != "about" || event["resourceId"] != renamed.Slug || event["revision"] != renamed.Revision || event["id"] != got[0].ID {
+		t.Fatal(event)
+	}
+	updated := decodePageResponse[pageDetail](t, editRequest(h, "PUT", pagesAPI+"/about-2", map[string]any{"slug": "about-2", "title": "Updated", "source": "Body", "revision": renamed.Revision}), 200)
+	waitFor(t, 3*time.Second, func() bool { return a.pluginEventStats()["delivered"] == 2 })
+	wire, found, err = a.publications.PluginDataGet("rename", "last-page")
+	if err != nil || !found {
+		t.Fatal(wire, err)
+	}
+	event = wire.(map[string]any)["event"].(map[string]any)
+	if _, ok := event["previousId"]; ok || event["revision"] != updated.Revision {
+		t.Fatal(event)
+	}
+}
+
+func TestPluginEventQueueDropsAndCountsExplicitly(t *testing.T) {
+	a, _, _ := publishFixture(t)
+	// A capacity-one sink with no consumer records overflow deterministically.
+	// Real article commits still reach it through the shared dispatcher.
+	frozen := &pluginEventWorker{app: a, queue: make(chan events.Event, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	a.events.Subscribe(frozen)
+	first := publishForTest(t, a, "first.md", nil)
+	second := publishForTest(t, a, "second.md", nil)
+	if !first.Enabled || !second.Enabled {
+		t.Fatal("real article submission failed while event queue was full")
+	}
+	if got := frozen.dropped.Load(); got != 1 {
+		t.Fatalf("dropped events = %d, want 1", got)
+	}
+	// The admin view exposes independent delivered/failed/dropped counters.
+	if w := editRequest(testHandler(t, a), "GET", "/admin/api/plugins", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"dropped"`) {
+		t.Fatalf("admin event stats unavailable: %d %s", w.Code, w.Body.String())
+	}
+	if w := publicGet(a, "/"); w.Code != 200 {
+		t.Fatalf("public page blocked by event queue: %d", w.Code)
+	}
+}
+
+func TestRefreshTargetRenameKeepsSamePublicIdentity(t *testing.T) {
+	a, dir, _ := publishFixture(t)
+	first := publishForTest(t, a, "first.md", nil)
+	second := publishForTest(t, a, "second.md", nil)
+	before := a.publications.Snapshot()
+	raw, err := os.ReadFile(filepath.Join(dir, "first.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	relinked := strings.Replace(string(raw), "[[second|Next article]]", "[[moved|Next article]]", 1)
+	relinked = strings.Replace(relinked, "[next](second.md#Section)", "[next](moved.md#Section)", 1)
+	if relinked == string(raw) {
+		t.Fatal("fixture no longer contains expected links")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "first.md"), []byte(relinked), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "second.md"), filepath.Join(dir, "moved.md")); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := a.publications.RefreshWithChanges(a.vault, map[string]string{"second.md": "moved.md"}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("target rename emitted article changes: %+v", changes)
+	}
+	after := a.publications.Snapshot()
+	if after["moved.md"] == nil || after["moved.md"].ID != second.ID || after["moved.md"].Revision() != before["second.md"].Revision() {
+		t.Fatalf("renamed target changed identity or revision: %+v", after["moved.md"])
+	}
+	if after["first.md"] == nil || after["first.md"].Revision() != before["first.md"].Revision() {
+		t.Fatalf("linking article revision changed on target rename: %+v", after["first.md"])
+	}
+	body := publicGet(a, first.URL).Body.String()
+	if !strings.Contains(body, second.URL) {
+		t.Fatal("public link target did not survive the same-ID rename")
+	}
+}

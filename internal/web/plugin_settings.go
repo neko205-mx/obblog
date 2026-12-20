@@ -96,6 +96,7 @@ func (a *App) pluginSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, map[string]any{
 			"plugins": views,
+			"events":  a.pluginEventStats(),
 			"limits": map[string]int{
 				"plugins": maxPlugins, "capabilities": maxPluginCapabilities, "fields": maxPluginFields,
 				"timeoutMs": maxPluginTimeout, "dataBytes": publication.MaxPluginDataBytes,
@@ -109,7 +110,7 @@ func (a *App) pluginSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if !pluginIDPattern.MatchString(id) {
+	if !publication.ValidPluginID(id) {
 		fail(w, http.StatusNotFound, "插件不存在")
 		return
 	}

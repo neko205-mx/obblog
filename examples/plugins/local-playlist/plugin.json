@@ -19,7 +19,7 @@
       "label": "歌单卡片",
       "description": "读取只读歌单或追番列表并显示为卡片。",
       "input": [
-        {"id": "limit", "label": "显示数量", "type": "number", "min": 1, "max": 20, "default": 5}
+        {"id": "limit", "label": "显示数量", "type": "number", "integer": true, "min": 1, "max": 20, "default": 5}
       ]
     },
     {

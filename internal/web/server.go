@@ -30,35 +30,39 @@ import (
 var assets embed.FS
 
 type App struct {
-	vault         *vault.Vault
-	testMode      bool
-	auth          authentication
-	git           *gitsync.Service
-	publications  *publication.Store
-	events        *events.Dispatcher
-	searchIndex   publicSearchIndex
-	themeCache    themeCache
-	updates       *updater.Checker
-	installMu     sync.Mutex
-	installing    bool
-	dataDir       string
-	opMu          sync.RWMutex
-	pluginMu      sync.Mutex
-	pluginClients map[string]*pluginClientHandle
-	pluginErrors  map[string]string
-	pluginEvents  *pluginEventWorker
+	vault              *vault.Vault
+	testMode           bool
+	auth               authentication
+	git                *gitsync.Service
+	publications       *publication.Store
+	events             *events.Dispatcher
+	searchIndex        publicSearchIndex
+	themeCache         themeCache
+	updates            *updater.Checker
+	installMu          sync.Mutex
+	installing         bool
+	dataDir            string
+	opMu               sync.RWMutex
+	pluginMu           sync.Mutex
+	pluginClients      map[string]*pluginClientHandle
+	pluginErrors       map[string]string
+	pluginEvents       *pluginEventWorker
+	pluginRenderBudget time.Duration
+	widgetErrors       map[string]string
 }
 
 // Authentication and public copies are independent of a mounted vault so
 // the operator can still sign in and repair a missing checkout.
 func newApp(c *config.Config, data string) *App {
 	app := &App{
-		dataDir:       data,
-		events:        events.NewDispatcher(),
-		updates:       updater.NewChecker(""),
-		pluginClients: map[string]*pluginClientHandle{},
-		pluginErrors:  map[string]string{},
-		auth:          authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
+		dataDir:            data,
+		events:             events.NewDispatcher(),
+		updates:            updater.NewChecker(""),
+		pluginClients:      map[string]*pluginClientHandle{},
+		pluginErrors:       map[string]string{},
+		pluginRenderBudget: defaultPluginRenderBudget,
+		widgetErrors:       map[string]string{},
+		auth:               authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
 	}
 	app.startPluginEvents()
 	return app

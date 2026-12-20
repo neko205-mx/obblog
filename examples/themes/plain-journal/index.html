@@ -52,7 +52,7 @@
         </nav>
         {{end}}{{end}}
       </div>
-      {{with index .Widgets "sidebar"}}
+      {{with .Slot "sidebar"}}
       <aside class="journal-widgets" aria-label="侧栏小工具">{{template "journal-widgets" .}}</aside>
       {{end}}
     </div>

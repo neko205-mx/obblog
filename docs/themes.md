@@ -111,6 +111,7 @@ export function mount({ root, signal, config, query, navigate }) {
 - `window.OBTheme` 提供 `config`、`query`、`navigate`。配置递归冻结，含 `theme`、`revision`（清单中的主题版本）、`view`、`preview`、`options`、`media` 和 `modules`，每次换页更新。`query(path, params, {signal})` 只读[公开 API](publishing.md#公开查询与搜索)、公开菜单和[插件端点](plugins.md#公开接口)，参数单独编码，不带凭据，不跟随重定向。
 - 多个模块入口并行导入，成功项按声明顺序挂载。单个入口导入或挂载失败不影响其余入口；相互依赖的功能应由同一个入口组织。
 - 监听 `document` 的 `page:ready`（首次挂载）、`page:leave`（旧页离开）、`page:loaded`（新页挂载），`event.detail` 包含 `root` 和 `config`。每页传入独立 `AbortSignal`，离开时取消请求、解除监听并执行模块返回的清理函数。
+- 局部换页时，浏览器复用顺序不变的公共样式，并行加载模块和目标页新增或重排的样式。等待期间旧页保持原样；样式就绪后才触发 `page:leave`，同步切换正文与样式，再挂载模块并定位滚动条。后续导航会取消未完成的换页；样式加载失败或超过 15 秒时回退到整页导航。
 - `navigate(url)` 与普通站内链接使用相同的局部换页流程，替换容器并更新标题、样式、历史记录、`body` 的 `id` 和模板声明的类名。保留运行时新增的类、`html` 上的访客偏好和容器外的播放器。外链、下载、新窗口、修饰键点击、页内锚点以及标记 `data-ob-native` 的链接保留原生行为。缺失容器、主题版本或公开设置变化、请求失败时使用正常页面导航。交互预览不接管链接。
 - [Paper Notes 示例模块](../examples/themes/paper-notes/assets/interaction.mjs)从下一页复用服务端文章卡片，搜索失败时保留归档入口。字号和配色只存于访客浏览器。在「主题设置 → 页脚 → 音频直链」填写可播放的 HTTPS 或站内音频地址，播放器由访客主动启动。整页刷新会重建播放器，局部换页不会。
 

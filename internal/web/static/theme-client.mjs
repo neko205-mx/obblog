@@ -47,15 +47,60 @@ async function load({ modules }) {
   return ready;
 }
 
-function updateHead(next) {
-  document.title = next.title;
-  const selector = 'link[rel="stylesheet"],meta[name="description"],style';
+function waitForStyle(node, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(finish, 15000);
+    function finish(event) {
+      clearTimeout(timer);
+      node.removeEventListener("load", finish);
+      node.removeEventListener("error", finish);
+      signal.removeEventListener("abort", finish);
+      if (event?.type === "load") resolve();
+      else reject(signal.reason ?? new Error(event ? "样式加载失败" : "样式加载超时"));
+    }
+    node.addEventListener("load", finish);
+    node.addEventListener("error", finish);
+    signal.addEventListener("abort", finish);
+  });
+}
+
+// Moving a live stylesheet can unload it. Keep matches in document order and
+// load everything else (including reordered sheets) in its final position.
+async function prepareHead(next, signal) {
+  const selector = 'link[rel="stylesheet"],style';
   const old = [...document.head.querySelectorAll(selector)];
-  for (const node of next.head.querySelectorAll(selector)) {
-    const i = old.findIndex(current => current.isEqualNode(node));
-    document.head.append(i < 0 ? document.importNode(node, true) : old.splice(i, 1)[0]);
+  const staged = new Map(), pending = [];
+  function discard() {
+    for (const node of staged.keys()) node.remove();
   }
-  for (const node of old) node.remove();
+  signal.addEventListener("abort", discard, { once: true });
+  let cursor = 0;
+  for (const target of next.head.querySelectorAll(selector)) {
+    const i = old.findIndex((node, index) => index >= cursor && node.sheet && node.isEqualNode(target));
+    if (i >= 0) {
+      old[i] = null;
+      cursor = i + 1;
+      continue;
+    }
+    const node = document.importNode(target, true);
+    staged.set(node, node.getAttribute("media"));
+    node.media = "not all";
+    pending.push(waitForStyle(node, signal));
+    document.head.insertBefore(node, old[cursor] ?? null);
+  }
+  await Promise.all(pending);
+  return function commitHead() {
+    signal.removeEventListener("abort", discard);
+    for (const node of old) node?.remove();
+    for (const [node, media] of staged) {
+      if (media === null) node.removeAttribute("media");
+      else node.media = media;
+    }
+    document.title = next.title;
+    const description = 'meta[name="description"]';
+    for (const node of document.head.querySelectorAll(description)) node.remove();
+    for (const node of next.head.querySelectorAll(description)) document.head.append(document.importNode(node, true));
+  };
 }
 
 async function boot() {
@@ -107,7 +152,8 @@ async function boot() {
       const doc = new DOMParser().parseFromString(await res.text(), "text/html");
       const next = readConfig(doc), node = region(doc);
       if (!node || next.preview || next.theme !== config.theme || next.revision !== config.revision || JSON.stringify(next.options) !== JSON.stringify(config.options)) throw new Error("主题已更新");
-      const modules = await load(next);
+      if (ticket.signal.aborted) return false;
+      const [modules, commitHead] = await Promise.all([load(next), prepareHead(doc, ticket.signal)]);
       if (ticket.signal.aborted) return false;
       for (const child of node.querySelectorAll("script,base")) child.remove();
       const replacement = document.importNode(node, true);
@@ -115,18 +161,21 @@ async function boot() {
         history.replaceState({ ...history.state, obY: scrollY }, "");
         history.pushState({ obY: 0 }, "", url);
       }
+      // A navigation started by a leave handler must not discard this swap.
+      request = null;
       leave();
       root.replaceWith(replacement);
       root = replacement;
       config = next;
       current = url;
-      updateHead(doc);
+      commitHead();
       updateBody(doc);
       mount(modules, "page:loaded");
       position(url, pop ? history.state?.obY || 0 : 0);
       return true;
     } catch (error) {
       if (!ticket.signal.aborted) {
+        ticket.abort();
         if (pop) location.reload(); else location.assign(url.href);
       }
       return false;

@@ -93,3 +93,8 @@ body.paper-notes {
 .paper-widget-terms { display: flex !important; flex-wrap: wrap; }
 .paper-widget-terms a { display: inline-block; padding: .05rem .55rem; border: 1px solid var(--rule); border-radius: 999px; text-decoration: none; }
 .paper-widget-terms small { color: var(--muted); }
+
+.paper-widget-cards { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.paper-widget-cards li { display: flex; gap: .6rem; align-items: center; }
+.paper-widget-cards img { width: 3rem; height: 3rem; object-fit: cover; border-radius: .35rem; flex: none; }
+.paper-widget-cards small { display: block; opacity: .75; }

@@ -11,6 +11,9 @@
     {"id":"sidebar", "label":"侧栏"},
     {"id":"post.after", "label":"文章底部"}
   ],
+  "pluginDependencies": [
+    {"id":"local-playlist", "capability":"playlist.read", "version":1, "required":false}
+  ],
   "postFields": [
     {"id":"series", "type":"text", "label":"系列名称", "default":""}
   ],

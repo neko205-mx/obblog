@@ -489,6 +489,7 @@ func (a *App) themeRoutes(mux *http.ServeMux) {
 func (a *App) publicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/", a.publicView)
 	a.publicAPIRoutes(mux)
+	mux.HandleFunc("GET /api/plugins/{plugin}/{endpoint}", a.publicPluginAPI)
 	mux.HandleFunc("GET /site-media/{blob}", a.publicSiteMedia)
 	mux.HandleFunc("GET /media/{id}/{blob}", a.publicAsset)
 	mux.HandleFunc("GET /blog.css", func(w http.ResponseWriter, r *http.Request) { a.static(w, r, "blog.css") })

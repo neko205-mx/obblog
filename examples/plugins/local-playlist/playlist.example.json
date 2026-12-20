@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "title": "晨间歌单",
+      "url": "https://example.org/playlists/morning",
+      "image": "https://example.org/covers/morning.jpg",
+      "meta": "12 首 · 42 分钟"
+    },
+    {
+      "title": "雨夜电台",
+      "url": "https://example.org/playlists/rainy-night",
+      "image": "https://example.org/covers/rainy-night.jpg",
+      "meta": "8 首 · 35 分钟"
+    },
+    {
+      "title": "追番：手工小镇",
+      "url": "https://example.org/anime/craft-town",
+      "image": "https://example.org/covers/craft-town.jpg",
+      "meta": "每周三更新 · 第 4 集"
+    }
+  ]
+}

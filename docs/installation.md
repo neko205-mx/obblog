@@ -12,6 +12,20 @@
 
 公开站、管理后台和[交互主题](themes.md#交互主题)共用同一个服务和域名。将主题目录复制到 `<数据目录>/themes/`，进入「外观 → 博客主题」预览并启用即可。容器部署使用 `/data/themes/`，不需要另开端口或配置额外代理。
 
+## 安装插件
+
+独立插件是站长手动安装的业务扩展，放在 `<数据目录>/plugins/<插件ID>/`，目录内包含清单 `plugin.json` 和清单声明的可执行文件，容器部署使用 `/data/plugins/`。插件与后台应用代码同等可信，只安装可信来源的代码；协议、权限和限额见[独立插件](plugins.md)。
+
+示例歌单插件的构建和放置方法：
+
+```bash
+mkdir -p data/plugins/local-playlist
+cp examples/plugins/local-playlist/plugin.json data/plugins/local-playlist/
+go build -o data/plugins/local-playlist/local-playlist ./examples/plugins/local-playlist
+```
+
+在后台「设置与工具 → 插件」重新读取，授权并启用后，按需配置和填写密钥。插件由站长单独授权和停用，不需要额外端口或代理；停用会停止进程但保留配置、密钥和数据。备份数据目录即可包含插件的配置、密钥、事件数据和站点存储；更新插件可替换其目录和在后台保存插件设置。主题只能声明插件依赖，不会自动安装或运行插件目录之外的二进制文件。
+
 ## 知识库与 Git
 
 已有目录必须是服务端能访问的真实路径，不能包含数据目录。普通目录直接保存；若目录本身是 Git 仓库，须已有提交和跟踪分支。已有 SSH 仓库使用服务器凭据。

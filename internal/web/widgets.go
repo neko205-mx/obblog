@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -16,6 +17,7 @@ const (
 	maxThemeWidgetAreas = 16
 	maxAreaWidgets      = 8
 	maxSiteWidgets      = 32
+	maxWidgetSettings   = 64 << 10
 )
 
 var widgetAreaPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+){0,3}$`)
@@ -35,6 +37,9 @@ type widgetTypeDef struct {
 	Description  string        `json:"description"`
 	DefaultTitle string        `json:"defaultTitle"`
 	Fields       contentFields `json:"fields"`
+	Plugin       string        `json:"plugin,omitempty"`
+	Capability   string        `json:"capability,omitempty"`
+	Unavailable  string        `json:"unavailable,omitempty"`
 }
 
 var publicWidgetTypes = func() []widgetTypeDef {
@@ -93,6 +98,75 @@ func widgetTypeByID(id string) (widgetTypeDef, bool) {
 	return widgetTypeDef{}, false
 }
 
+func widgetTypeFromCatalog(catalog []widgetTypeDef, id string) (widgetTypeDef, bool) {
+	for _, def := range catalog {
+		if def.ID == id {
+			return def, true
+		}
+	}
+	return widgetTypeDef{}, false
+}
+
+// splitPluginWidgetType parses plugin:<pluginID>:<capabilityID> widget types.
+func splitPluginWidgetType(typeID string) (pluginID, capabilityID string, ok bool) {
+	parts := strings.Split(typeID, ":")
+	if len(parts) != 3 || parts[0] != "plugin" || !pluginIDPattern.MatchString(parts[1]) || !pluginCapabilityPattern.MatchString(parts[2]) {
+		return "", "", false
+	}
+	return parts[1], parts[2], true
+}
+
+func isPluginWidgetType(typeID string) bool {
+	_, _, ok := splitPluginWidgetType(typeID)
+	return ok
+}
+
+// widgetCatalog lists built-in widgets plus cards capabilities of installed
+// plugins. It only reads manifests and site state and never starts a plugin.
+func (a *App) widgetCatalog() ([]widgetTypeDef, []string) {
+	catalog := append([]widgetTypeDef(nil), publicWidgetTypes...)
+	var warnings []string
+	entries, err := a.pluginCatalog()
+	if err != nil {
+		return catalog, []string{"无法读取插件目录：" + err.Error()}
+	}
+	var records map[string]publication.PluginRecord
+	var stateErr error
+	if a.publications == nil {
+		stateErr = errors.New("发布数据不可用")
+	} else {
+		records, stateErr = a.publications.PluginRecords()
+	}
+	for _, entry := range entries {
+		if entry.Error != "" {
+			continue
+		}
+		for _, capability := range entry.Manifest.Capabilities {
+			if capability.Kind != pluginKindCards {
+				continue
+			}
+			def := widgetTypeDef{
+				ID: "plugin:" + entry.ID + ":" + capability.ID, Label: capability.Label,
+				Description: capability.Description, DefaultTitle: capability.Label,
+				Fields: contentFields(capability.Input), Plugin: entry.ID, Capability: capability.ID,
+			}
+			switch {
+			case stateErr != nil:
+				def.Unavailable = "无法读取插件配置"
+			default:
+				record, ok := records[entry.ID]
+				if !ok || !record.Authorized {
+					def.Unavailable = "插件未授权"
+				} else if !record.Enabled {
+					def.Unavailable = "插件已停用"
+				}
+			}
+			catalog = append(catalog, def)
+		}
+	}
+	return catalog, warnings
+}
+
 func validateThemeWidgetAreas(areas []widgetArea) error {
 	if len(areas) > maxThemeWidgetAreas {
 		return fmt.Errorf("最多可声明 %d 个小工具区域", maxThemeWidgetAreas)
@@ -132,6 +206,15 @@ func (d widgetTypeDef) resolve(settings map[string]any) (map[string]any, error) 
 	return values, nil
 }
 
+// themeWidgetCard is one validated item returned by a cards.list capability.
+// Every field is a plain value escaped by html/template.
+type themeWidgetCard struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+	Image string `json:"image"`
+	Meta  string `json:"meta"`
+}
+
 // themeWidget is the structured data a slot exposes. Only Bio contains
 // pre-rendered HTML, generated from safe Markdown; every other string is a
 // plain value escaped by html/template.
@@ -145,6 +228,7 @@ type themeWidget struct {
 	Posts      []themePost
 	Tags       []archiveTerm
 	Categories []archiveTerm
+	Cards      []themeWidgetCard
 }
 
 type themeWidgetAuthor struct {
@@ -182,16 +266,65 @@ func (q *PublicQuery) termCloud(category bool) []archiveTerm {
 	return append([]archiveTerm(nil), list...)
 }
 
+func (a *App) renderPluginWidget(instance publication.WidgetInstance, title, pluginID, capabilityID string, pluginCalls *int) (themeWidget, error) {
+	entry, found, err := a.pluginEntryByID(pluginID)
+	if err != nil {
+		return themeWidget{}, errors.New("无法读取插件目录")
+	}
+	if !found {
+		return themeWidget{}, errors.New("插件未安装")
+	}
+	if entry.Error != "" {
+		return themeWidget{}, errors.New("插件清单无效")
+	}
+	capability, ok := entry.Manifest.capability(capabilityID)
+	if !ok || capability.Kind != pluginKindCards {
+		return themeWidget{}, errors.New("插件未提供该卡片能力")
+	}
+	fields := contentFields(capability.Input)
+	settings, _, err := resolveThemeFields(nil, "", []themeSettingsField(fields), instance.Settings, nil)
+	if err != nil {
+		return themeWidget{}, errors.New("插件组件设置无效")
+	}
+	if err := a.checkMedia([]themeSettingsField(fields), settings); err != nil {
+		return themeWidget{}, err
+	}
+	if *pluginCalls >= maxPluginWidgetCalls {
+		return themeWidget{}, fmt.Errorf("每页最多调用 %d 次插件组件", maxPluginWidgetCalls)
+	}
+	*pluginCalls++
+	raw, err := a.callPlugin(context.Background(), entry, capability, settings)
+	if err != nil {
+		return themeWidget{}, err
+	}
+	cards, err := parsePluginCards(raw)
+	if err != nil {
+		a.notePluginError(pluginID, err.Error())
+		return themeWidget{}, err
+	}
+	return themeWidget{ID: instance.ID, Type: instance.Type, Title: title, Cards: cards}, nil
+}
+
 // renderWidget reuses PublicQuery so widget queries share the request cache,
-// budget and visibility rules with template queries.
-func renderWidget(instance publication.WidgetInstance, q *PublicQuery) (themeWidget, error) {
-	def, ok := widgetTypeByID(instance.Type)
-	if !ok || !widgetInstanceID.MatchString(instance.ID) {
+// budget and visibility rules with template queries. Plugin widgets are only
+// invoked for live public pages, never during previews or validation.
+func (a *App) renderWidget(instance publication.WidgetInstance, q *PublicQuery, live bool, pluginCalls *int) (themeWidget, error) {
+	if !widgetInstanceID.MatchString(instance.ID) {
 		return themeWidget{}, errors.New("组件类型或标识无效")
 	}
 	title, err := normalizeWidgetTitle(instance.Title)
 	if err != nil {
 		return themeWidget{}, err
+	}
+	if pluginID, capabilityID, ok := splitPluginWidgetType(instance.Type); ok {
+		if !live {
+			return themeWidget{}, errors.New("预览不启动插件")
+		}
+		return a.renderPluginWidget(instance, title, pluginID, capabilityID, pluginCalls)
+	}
+	def, ok := widgetTypeByID(instance.Type)
+	if !ok {
+		return themeWidget{}, errors.New("组件类型或标识无效")
 	}
 	settings, err := def.resolve(instance.Settings)
 	if err != nil {
@@ -247,7 +380,7 @@ func renderWidget(instance publication.WidgetInstance, q *PublicQuery) (themeWid
 // widgetsForTheme always returns every declared area (possibly empty) so
 // templates using .Widgets.sidebar never hit a missing map key. One broken
 // widget is omitted with a warning instead of failing the page.
-func (a *App) widgetsForTheme(t publicTheme, q *PublicQuery) (map[string][]themeWidget, []string) {
+func (a *App) widgetsForTheme(t publicTheme, q *PublicQuery, live bool) (map[string][]themeWidget, []string) {
 	result := make(map[string][]themeWidget, len(t.widgetAreas))
 	for _, area := range t.widgetAreas {
 		result[area.ID] = []themeWidget{}
@@ -260,9 +393,10 @@ func (a *App) widgetsForTheme(t publicTheme, q *PublicQuery) (map[string][]theme
 		return result, []string{"无法读取小工具配置"}
 	}
 	var warnings []string
+	pluginCalls := 0
 	for _, area := range t.widgetAreas {
 		for _, instance := range stored[area.ID] {
-			widget, err := renderWidget(instance, q)
+			widget, err := a.renderWidget(instance, q, live, &pluginCalls)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("区域 %s 的组件 %s 已隐藏：%v", area.ID, instance.ID, err))
 				continue
@@ -273,8 +407,9 @@ func (a *App) widgetsForTheme(t publicTheme, q *PublicQuery) (map[string][]theme
 	return result, warnings
 }
 
-// sampleWidgets exercises every built-in widget branch during theme
-// validation without touching saved site configuration.
+// sampleWidgets exercises every built-in widget branch and the cards template
+// branch during theme validation without touching saved site configuration or
+// starting any plugin process.
 func sampleWidgets(t publicTheme, post themePost) map[string][]themeWidget {
 	areas := make(map[string][]themeWidget, len(t.widgetAreas))
 	for _, area := range t.widgetAreas {
@@ -283,6 +418,7 @@ func sampleWidgets(t publicTheme, post themePost) map[string][]themeWidget {
 			{ID: "sample-recent", Type: "recent-posts", Title: "最近文章", ShowDate: true, Posts: []themePost{post}},
 			{ID: "sample-tags", Type: "tag-cloud", Title: "标签", ShowCount: true, Tags: []archiveTerm{{Name: "示例标签", URL: "/archives?tag=example", Count: 1}}},
 			{ID: "sample-categories", Type: "categories", Title: "分类", ShowCount: true, Categories: []archiveTerm{{Name: "示例分类", URL: "/archives?category=example", Count: 1}}},
+			{ID: "sample-cards", Type: "plugin:sample:cards", Title: "示例卡片", Cards: []themeWidgetCard{{Title: "示例条目", URL: "https://example.com/", Image: "https://example.com/cover.png", Meta: "示例说明"}}},
 		}
 	}
 	return areas

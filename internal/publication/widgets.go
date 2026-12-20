@@ -26,8 +26,10 @@ var (
 	ErrWidgetsTooLarge = errors.New("小工具配置超过 512 KiB")
 	ErrInvalidWidgets  = errors.New("无效的小工具配置")
 	widgetAreaPattern  = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+){0,3}$`)
-	widgetTypePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	widgetIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	// Built-in types are lowercase hyphenated names. Plugin widget types add
+	// the plugin and capability IDs in the host-owned "plugin:" namespace.
+	widgetTypePattern = regexp.MustCompile(`^(?:[a-z][a-z0-9-]{0,31}|plugin:[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,31}(?:\.[a-z][a-z0-9-]{0,31})?)$`)
+	widgetIDPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // WidgetInstance is one site-owned widget placed in a theme slot. Theme

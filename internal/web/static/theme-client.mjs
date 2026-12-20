@@ -1,5 +1,5 @@
 // The page provides the same module configuration in preview and on the site.
-const detail = /^\/api\/(?:posts\/[a-f0-9]{32}(?:\/related)?|(?:pages|menus)\/[a-z0-9-]{1,64})$/;
+const detail = /^\/api\/(?:posts\/[a-f0-9]{32}(?:\/related)?|(?:pages|menus)\/[a-z0-9-]{1,64}|plugins\/[a-z][a-z0-9-]{0,31}\/[a-z][a-z0-9-]{0,31})$/;
 const lists = new Set(["/api/posts", "/api/pages", "/api/archives", "/api/tags", "/api/categories", "/api/stats", "/api/search"]);
 export async function query(path, params = {}, { signal } = {}) {
   if (typeof path !== "string" || (!lists.has(path) && !detail.test(path))) throw new TypeError("不是公开查询接口");

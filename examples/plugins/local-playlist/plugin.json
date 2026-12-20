@@ -1,0 +1,49 @@
+{
+  "name": "本地歌单",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "从管理员配置的只读地址读取歌单或追番卡片，并通过事件与受控存储记录文章发布统计。",
+  "exec": "local-playlist",
+  "timeoutMs": 2000,
+  "config": [
+    {"id": "source", "label": "数据地址", "type": "text", "default": "", "description": "返回 {\"items\":[...]} 的 HTTP(S) 地址，可参考同目录的 playlist.example.json。"}
+  ],
+  "secrets": [
+    {"id": "token", "label": "访问令牌", "description": "可选。填写后以 Authorization: Bearer 发送给数据地址。"}
+  ],
+  "capabilities": [
+    {
+      "id": "playlist.read",
+      "kind": "cards.list",
+      "version": 1,
+      "label": "歌单卡片",
+      "description": "读取只读歌单或追番列表并显示为卡片。",
+      "input": [
+        {"id": "limit", "label": "显示数量", "type": "number", "min": 1, "max": 20, "default": 5}
+      ]
+    },
+    {
+      "id": "stats.read",
+      "kind": "json.read",
+      "version": 1,
+      "label": "发布统计",
+      "description": "读取本插件记录的文章发布、更新和下线次数。"
+    },
+    {
+      "id": "stats.record",
+      "kind": "event.handler",
+      "version": 1,
+      "label": "记录发布事件",
+      "description": "收到文章发布事件后更新本插件的站点数据。"
+    }
+  ],
+  "events": [
+    {"type": "post.published", "capability": "stats.record"},
+    {"type": "post.updated", "capability": "stats.record"},
+    {"type": "post.unpublished", "capability": "stats.record"}
+  ],
+  "api": [
+    {"id": "playlist", "capability": "playlist.read", "description": "只读歌单卡片数据"},
+    {"id": "stats", "capability": "stats.read", "description": "文章发布事件计数"}
+  ]
+}

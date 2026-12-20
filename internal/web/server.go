@@ -30,30 +30,38 @@ import (
 var assets embed.FS
 
 type App struct {
-	vault        *vault.Vault
-	testMode     bool
-	auth         authentication
-	git          *gitsync.Service
-	publications *publication.Store
-	events       *events.Dispatcher
-	searchIndex  publicSearchIndex
-	themeCache   themeCache
-	updates      *updater.Checker
-	installMu    sync.Mutex
-	installing   bool
-	dataDir      string
-	opMu         sync.RWMutex
+	vault         *vault.Vault
+	testMode      bool
+	auth          authentication
+	git           *gitsync.Service
+	publications  *publication.Store
+	events        *events.Dispatcher
+	searchIndex   publicSearchIndex
+	themeCache    themeCache
+	updates       *updater.Checker
+	installMu     sync.Mutex
+	installing    bool
+	dataDir       string
+	opMu          sync.RWMutex
+	pluginMu      sync.Mutex
+	pluginClients map[string]*pluginClientHandle
+	pluginErrors  map[string]string
+	pluginEvents  *pluginEventWorker
 }
 
 // Authentication and public copies are independent of a mounted vault so
 // the operator can still sign in and repair a missing checkout.
 func newApp(c *config.Config, data string) *App {
-	return &App{
-		dataDir: data,
-		events:  events.NewDispatcher(),
-		updates: updater.NewChecker(""),
-		auth:    authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
+	app := &App{
+		dataDir:       data,
+		events:        events.NewDispatcher(),
+		updates:       updater.NewChecker(""),
+		pluginClients: map[string]*pluginClientHandle{},
+		pluginErrors:  map[string]string{},
+		auth:          authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
 	}
+	app.startPluginEvents()
+	return app
 }
 
 func (a *App) openVault(c *config.Config) error {
@@ -79,6 +87,8 @@ func (a *App) openVault(c *config.Config) error {
 func (a *App) Close() error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	a.stopPluginEvents()
+	a.closePluginClients()
 	if a.vault == nil {
 		return nil
 	}
@@ -116,6 +126,8 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("PUT /api/menus", a.menuSettings)
 	private.HandleFunc("GET /api/widgets", a.widgetSettings)
 	private.HandleFunc("PUT /api/widgets", a.widgetSettings)
+	private.HandleFunc("GET /api/plugins", a.pluginSettings)
+	private.HandleFunc("PUT /api/plugins/{id}", a.pluginSettings)
 	private.HandleFunc("GET /api/themes", a.themeStatus)
 	private.HandleFunc("POST /api/themes", a.activateTheme)
 	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
@@ -167,7 +179,7 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/settings", a.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.static(w, r, "settings.html")
 	})))
-	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "widgets.mjs", "menus.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
+	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "widgets.mjs", "plugins.mjs", "menus.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
 		mux.HandleFunc("GET /admin/"+file, func(w http.ResponseWriter, r *http.Request) {
 			if !a.authenticated(r) {
 				fail(w, http.StatusUnauthorized, "请先登录后台")

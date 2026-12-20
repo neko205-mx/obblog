@@ -57,6 +57,7 @@
   {{else if eq .Type "recent-posts"}}<ul>{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a>{{if $widget.ShowDate}}<time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{end}}</li>{{end}}</ul>
   {{else if eq .Type "tag-cloud"}}<ul class="journal-widget-terms">{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
   {{else if eq .Type "categories"}}<ul class="journal-widget-terms">{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if .Cards}}<ul class="journal-widget-cards">{{range .Cards}}<li>{{with .Image}}<img src="{{.}}" alt="" loading="lazy">{{end}}{{if .URL}}<a href="{{.}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}{{with .Meta}}<small>{{.}}</small>{{end}}</li>{{end}}</ul>
   {{end}}
 </section>
 {{end}}{{end}}

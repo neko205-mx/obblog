@@ -3,6 +3,7 @@ import { openSiteMedia } from "./site-media.mjs";
 import { initPages } from "./pages.js";
 import { initThemeSettings } from "./theme-settings.mjs";
 import { initWidgets } from "./widgets.mjs";
+import { initPlugins } from "./plugins.mjs";
 import { isArmored, loginRedirect, passwordProblem, requireChallenge, signingControls } from "./recovery-controls.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -67,7 +68,7 @@ $("settings-form").onsubmit = async (event) => {
   error();
   const input = { mode: mode(), vault: $("vault-path").value.trim(), repository: $("repository-url").value.trim(), branch: $("repository-branch").value.trim(), username: $("git-username").value.trim(), token: $("git-token").value.trim(), clearToken: $("clear-token").checked };
   if (input.mode === "clone" && !input.token && context.tokenConfigured && !input.clearToken) { error("更换仓库请重新填写 Token，公开仓库请勾选清除已保存 Token"); $("git-token").focus(); return; }
-  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || widgets.dirty || menus.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
+  if ((passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || widgets.dirty || plugins.dirty || menus.dirty) && !window.confirm("保存系统设置会退出登录，是否放弃其他未保存的修改？")) return;
   systemBusy = true;
   const controls = [...$("settings-form").querySelectorAll("input,button")].map((control) => [control, control.disabled]);
   controls.forEach(([control]) => { control.disabled = true; });
@@ -205,7 +206,7 @@ $("password-form").onsubmit = async (event) => {
   const problem = !currentPassword ? "请输入当前密码" : passwordProblem(newPassword, confirmation);
   alertAt("password-error", problem);
   if (problem) return;
-  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || widgets.dirty || menus.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
+  if ((systemDirty || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || widgets.dirty || plugins.dirty || menus.dirty) && !window.confirm("修改密码会退出登录，是否放弃其他未保存的修改？")) return;
   setAccountBusy(true);
   try {
     const result = await accountCall("/password", { currentPassword, newPassword, confirmation });
@@ -1344,6 +1345,7 @@ $("version-install").onclick = async () => {
 // Primary tabs change the address and history, not the page or its drafts.
 const menus = initMenus({ $, el, request });
 const widgets = initWidgets({ $, el, request });
+const plugins = initPlugins({ $, el, request });
 const pages = initPages({ request, toast: (message) => alertAt("settings-notice", message), profileReady: () => Boolean(blogConfig) });
 const tabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
 let currentTab;
@@ -1385,6 +1387,7 @@ function showTab(key) {
   }
   pages.showTab(key === "blog");
   widgets.showTab(key === "widgets");
+  plugins.showTab(key === "plugins");
   menus.showTab(key === "menus");
   if (key === "general") loadPreferences();
   if (key === "git") void loadGitLogs();
@@ -1413,8 +1416,8 @@ document.querySelector(".settings-tabs").onkeydown = (event) => {
 };
 window.addEventListener("popstate", () => { if (context) showTab(selectedTab()); });
 
-function workInProgress() { return systemBusy || siteBusy || themeSaving || themeSettings.busy || menus.busy || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
-function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || widgets.dirty || menus.dirty; }
+function workInProgress() { return systemBusy || siteBusy || themeSaving || themeSettings.busy || menus.busy || widgets.busy || plugins.busy || preferencesBusy || gitBusy || publicationBusy || typechoImportBusy || versionBusy || pages.busy; }
+function hasDrafts() { return systemDirty || passwordDirty() || recoveryDirty() || blogDirty || pages.dirty || themeSettings.dirty || widgets.dirty || plugins.dirty || menus.dirty; }
 function canLeave() {
   if (workInProgress()) { alertAt("settings-notice", "正在保存或同步，请稍候"); return false; }
   return !hasDrafts() || window.confirm("还有未保存的设置，是否放弃修改？");

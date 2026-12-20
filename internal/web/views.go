@@ -25,7 +25,7 @@ func (a *App) renderView(view string, data themeData, t publicTheme, preview boo
 	data.View = view
 	bind := func(theme publicTheme, navigation bool) {
 		q.postFields = theme.postFields
-		data.Widgets, _ = a.widgetsForTheme(theme, q)
+		data.Widgets, _ = a.widgetsForTheme(theme, q, !preview)
 		if navigation {
 			theme.bindNavigation(&data, q)
 		}

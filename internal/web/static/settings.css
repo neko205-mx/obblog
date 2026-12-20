@@ -266,3 +266,11 @@ code, pre { font-family: var(--mono); }
 .widget-actions { display: flex; gap: .4rem; flex-wrap: wrap; }
 .widget-add { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
 .widget-add select { max-width: 100%; }
+
+.plugin-card { border: 1px solid var(--line); border-radius: .5rem; padding: .9rem 1rem; display: grid; gap: .7rem; margin-block: 1rem; }
+.plugin-card-bar { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.plugin-card-bar h3 { margin: 0; }
+.plugin-card-bar .mode-badge { margin-left: auto; }
+.plugin-toggles, .plugin-secrets { border: 1px solid var(--line); border-radius: .45rem; padding: .6rem .8rem; display: grid; gap: .5rem; }
+.plugin-toggle, .plugin-clear-secret { display: flex; align-items: center; gap: .5rem; }
+.plugin-card .settings-error { margin: 0; }

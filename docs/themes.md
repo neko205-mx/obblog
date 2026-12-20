@@ -222,6 +222,7 @@ export function mount({ root, signal, config, query, navigate }) {
 | 最近文章 | `Posts`（文章条目字段同列表）、`ShowDate` |
 | 标签云 | `Tags`（`Name`、`URL`、`Count`）、`ShowCount` |
 | 分类列表 | `Categories`（`Name`、`URL`、`Count`）、`ShowCount` |
+| 插件卡片 | `Cards`（`Title`、`URL`、`Image`、`Meta`，来自 `cards.list` 能力）；见[插件依赖与插件组件](#插件依赖与插件组件) |
 
 标题、名称、链接和文章条目由 `html/template` 转义。`Author.Bio` 由受支持的 Markdown 渲染为安全 HTML，模板可用 `{{.Bio}}` 输出；原始 HTML 节点不会进入结果。不要把组件字段拼成 HTML 字符串，也不要对用户输入使用 `template.HTML`。
 
@@ -231,9 +232,34 @@ export function mount({ root, signal, config, query, navigate }) {
 - 单个组件读取或查询失败时只隐藏该组件，正文和其他区域继续渲染。小工具配置文件损坏时后台明确报错，公开页仍保留正文；修复前不会重置或覆盖文件。
 - 后台「小工具」页复用主题设置表单控件：添加组件、上移、下移、删除、填写标题与参数，最后整体保存。过期修订返回冲突并保留草稿；保存失败不会写入任何组件。组合保存在发布目录的 `widgets.json`，按站点隔离；切换主题不会删除其他区域的数据。后台编辑的是当前生效主题声明的区域。
 
+## 插件依赖与插件组件
+
+主题可以在 `theme.json` 根对象声明 `pluginDependencies`，只声明依赖，不能安装插件或执行主题目录内的二进制文件。独立插件、授权和协议见[独立插件](plugins.md)。
+
+```json
+{
+  "name": "Journal",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "pluginDependencies": [
+    {"id": "local-playlist", "capability": "playlist.read", "version": 1, "required": false}
+  ]
+}
+```
+
+每项包含插件 `id`、能力 `capability`、最低能力版本 `version` 和必填布尔值 `required`，最多 16 项。启用主题时，缺少必需插件（未安装、清单无效、未授权、已停用或能力版本不足）会拒绝启用并说明原因；`required: false` 的依赖缺失不影响启用。扫描、模板校验、主题预览和启用主题都不会启动插件进程。
+
+已安装插件的 `cards.list` 能力会作为小工具类型 `plugin:<插件ID>:<能力ID>` 出现在后台「小工具」目录中。主题模板读取小工具时使用 `.Cards` 列表，每项有 `Title`、`URL`、`Image`、`Meta`，均按纯文本转义：
+
+```go-html-template
+{{range .Cards}}<li>{{with .Image}}<img src="{{.}}" alt="" loading="lazy">{{end}}{{if .URL}}<a href="{{.}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}{{with .Meta}}<small>{{.}}</small>{{end}}</li>{{end}}
+```
+
+插件未授权、已停用、崩溃、超时或返回无效数据时，小工具自动隐藏并保留正文和其他组件；预览不启动插件。后台会提示已保存但不可用的插件组件，便于删除或等待插件恢复。两个示例主题都声明了 `local-playlist` 的可选依赖并使用 `.Cards`，见 [Plain Journal](../examples/themes/plain-journal/partials/chrome.html) 和 [Paper Notes](../examples/themes/paper-notes/partials/chrome.html)。
+
 ## 主题事件
 
-服务端在成功提交后发送业务事件，模板渲染、主题扫描、样例校验、后台预览和普通读取都不发送事件。事件属于 M6 的接口基础，当前由进程内接收器使用，主题脚本和独立插件不能直接订阅；M7 会在该接口上增加受控业务扩展。
+服务端在成功提交后发送业务事件，模板渲染、主题扫描、样例校验、后台预览和普通读取都不发送事件。主题脚本不能直接订阅；独立插件在清单中声明事件订阅后由插件宿主异步接收，见[事件订阅与受控数据](plugins.md#事件订阅与受控数据)。
 
 | 事件 | 资源 ID | 修订号 |
 | --- | --- | --- |

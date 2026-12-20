@@ -19,6 +19,7 @@
     <nav class="settings-tabs" aria-label="设置分区" role="tablist">
       <a id="tab-appearance" href="?tab=appearance" role="tab" aria-controls="settings-appearance" aria-selected="true">外观</a>
       <a id="tab-widgets" href="?tab=widgets" role="tab" aria-controls="settings-widgets" aria-selected="false" tabindex="-1">小工具</a>
+      <a id="tab-plugins" href="?tab=plugins" role="tab" aria-controls="settings-plugins" aria-selected="false" tabindex="-1">插件</a>
       <a id="tab-menus" href="?tab=menus" role="tab" aria-controls="settings-menus" aria-selected="false" tabindex="-1">导航菜单</a>
       <a id="tab-general" href="?tab=general" role="tab" aria-controls="settings-general" aria-selected="false" tabindex="-1">常规</a>
       <a id="tab-blog" href="?tab=blog" role="tab" aria-controls="settings-blog" aria-selected="false" tabindex="-1">博客</a>
@@ -103,6 +104,19 @@
       <div class="settings-actions">
         <button type="button" id="widgets-save" class="save-button" disabled>保存所有小工具</button>
         <button type="button" id="widgets-reload">重新读取</button>
+      </div>
+    </section>
+    <section class="settings-panel" id="settings-plugins" role="tabpanel" aria-labelledby="tab-plugins" hidden>
+      <div class="section-heading">
+        <h2>插件</h2>
+        <span id="plugins-state" class="mode-badge" role="status"></span>
+      </div>
+      <p class="field-note">将插件目录手动放入数据目录的 plugins/ 下，再在这里授权并启用。主题只能声明插件依赖，不会自动安装或启动插件。停用会停止进程，但保留配置、密钥和数据。</p>
+      <p id="plugins-empty" class="field-note" hidden>尚未安装插件。安装后点击重新读取。</p>
+      <div id="plugins-list"></div>
+      <p id="plugins-error" class="settings-error" role="alert" hidden></p>
+      <div class="settings-actions">
+        <button type="button" id="plugins-reload">重新读取</button>
       </div>
     </section>
     <section class="settings-panel" id="settings-menus" role="tabpanel" aria-labelledby="tab-menus" hidden>

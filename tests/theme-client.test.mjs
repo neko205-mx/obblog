@@ -27,17 +27,20 @@ test("public query uses encoded parameters, omits credentials, and never follows
   };
   const controller = new AbortController();
   assert.deepEqual(await query("/api/search", { q: "Go & 旅行", page: 2 }, { signal: controller.signal }), { items: [] });
-  const [{ url, init }] = calls;
+  assert.deepEqual(await query("/api/plugins/local-playlist/playlist", { limit: 2 }, { signal: controller.signal }), { items: [] });
+  const [{ url, init }, pluginCall] = calls;
   assert.equal(url.origin, origin);
   assert.equal(url.searchParams.get("q"), "Go & 旅行");
   assert.equal(url.searchParams.get("page"), "2");
   assert.equal(init.credentials, "omit");
   assert.equal(init.redirect, "error");
   assert.equal(init.signal, controller.signal);
-  for (const path of ["/admin/api/settings", "/api/vault", "/api/posts?path=x", "//reader.test/api/search", "/api/pages/../vault", "/api/menus/a/b"]) {
+  assert.equal(pluginCall.url.pathname, "/api/plugins/local-playlist/playlist");
+  assert.equal(pluginCall.url.searchParams.get("limit"), "2");
+  for (const path of ["/admin/api/settings", "/api/vault", "/api/posts?path=x", "//reader.test/api/search", "/api/pages/../vault", "/api/menus/a/b", "/api/plugins/a/b/c", "/api/plugins/Bad/x", "/api/plugins/a/x y"]) {
     await assert.rejects(query(path), TypeError);
   }
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   globalThis.fetch = async () => ({ ok: false, status: 503 });
   await assert.rejects(query("/api/archives"), /503/);
 });

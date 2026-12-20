@@ -175,3 +175,8 @@ a:hover { text-decoration-thickness: 2px; }
   .journal-feed-layout { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
   .journal-widgets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
 }
+
+.journal-widget-cards { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.journal-widget-cards li { display: flex; gap: .6rem; align-items: center; }
+.journal-widget-cards img { width: 3rem; height: 3rem; object-fit: cover; border-radius: .35rem; flex: none; }
+.journal-widget-cards small { display: block; opacity: .75; }

@@ -35,18 +35,19 @@ const themeAPIVersion = 2
 const maxThemeFile = 1 << 20
 
 type themeManifest struct {
-	Resources     []themeResource    `json:"resources"`
-	PublicOptions []string           `json:"publicOptions"`
-	Menus         []menuLocation     `json:"menus"`
-	PostFields    contentFields      `json:"postFields"`
-	PageFields    contentFields      `json:"pageFields"`
-	WidgetAreas   []widgetArea       `json:"widgetAreas"`
-	Name          string             `json:"name"`
-	Version       string             `json:"version"`
-	Description   string             `json:"description"`
-	APIVersion    int                `json:"apiVersion"`
-	Settings      *string            `json:"settings"`
-	PageTemplates []pageTemplateSpec `json:"pageTemplates"`
+	Resources          []themeResource         `json:"resources"`
+	PublicOptions      []string                `json:"publicOptions"`
+	Menus              []menuLocation          `json:"menus"`
+	PostFields         contentFields           `json:"postFields"`
+	PageFields         contentFields           `json:"pageFields"`
+	WidgetAreas        []widgetArea            `json:"widgetAreas"`
+	PluginDependencies []themePluginDependency `json:"pluginDependencies"`
+	Name               string                  `json:"name"`
+	Version            string                  `json:"version"`
+	Description        string                  `json:"description"`
+	APIVersion         int                     `json:"apiVersion"`
+	Settings           *string                 `json:"settings"`
+	PageTemplates      []pageTemplateSpec      `json:"pageTemplates"`
 }
 
 type publicThemeInfo struct {
@@ -68,6 +69,7 @@ type publicTheme struct {
 	menus                  []menuLocation
 	postFields, pageFields contentFields
 	widgetAreas            []widgetArea
+	pluginDependencies     []themePluginDependency
 	info                   publicThemeInfo
 	tmpl                   *template.Template
 	pageTemplates          []pageTemplate
@@ -282,6 +284,10 @@ func parseDeclaration(id string, data []byte) (publicTheme, error) {
 	theme.postFields, theme.pageFields = manifest.PostFields, manifest.PageFields
 	theme.widgetAreas = manifest.WidgetAreas
 	if err := validateThemeWidgetAreas(theme.widgetAreas); err != nil {
+		return theme, err
+	}
+	theme.pluginDependencies = manifest.PluginDependencies
+	if err := validateThemePluginDependencies(theme.pluginDependencies); err != nil {
 		return theme, err
 	}
 	if err := theme.postFields.validate(true); err != nil {
@@ -578,6 +584,9 @@ func (a *App) activateTheme(w http.ResponseWriter, r *http.Request) {
 	t, err := a.loadPublicTheme(input.ID)
 	if err == nil {
 		err = a.validateTheme(t)
+	}
+	if err == nil {
+		err = a.checkThemePluginDependencies(t)
 	}
 	if err != nil {
 		fail(w, 400, err.Error())

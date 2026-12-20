@@ -9,7 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 
+	"obblog/internal/events"
 	"obblog/internal/publication"
 )
 
@@ -30,7 +32,7 @@ func (a *App) bindThemeSettings(t publicTheme, root *os.Root) (publicTheme, erro
 			return t, errors.New("无法读取已保存的主题设置")
 		}
 	}
-	t.values, t.options, err = t.schema.resolve(root, t.info.ID, saved)
+	t.values, t.options, err = t.schema.resolveSettings(root, t.info.ID, saved, &t.warnings)
 	if err != nil {
 		return t, fmt.Errorf("已保存的主题设置无效：%w", err)
 	}
@@ -60,6 +62,7 @@ func (a *App) themeSettings(w http.ResponseWriter, r *http.Request) {
 		if !a.applyThemeDraft(w, r, &t) {
 			return
 		}
+		t.warnings = nil
 		t.storeRevision, err = a.publications.SetThemeSettings(t.info.ID, t.storeRevision, t.values)
 		switch {
 		case errors.Is(err, publication.ErrThemeSettingsConflict):
@@ -73,14 +76,16 @@ func (a *App) themeSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusInternalServerError, "主题设置保存失败，请检查磁盘空间与目录权限")
 			return
 		}
+		a.emitEvent(events.ThemeSettingsUpdated, t.info.ID, t.settingsRevision())
 	}
+	slices.Sort(t.warnings)
 	respond(w, map[string]any{
-		"id": t.info.ID, "groups": t.schema.Groups, "values": t.values, "revision": t.settingsRevision(),
+		"id": t.info.ID, "warnings": slices.Compact(t.warnings), "groups": t.schema.Groups, "values": t.values, "revision": t.settingsRevision(),
 	})
 }
 
-// Preview and save have the same input and validation. Only the PUT handler
-// commits the resulting values, and only after all views pass a trial render.
+// Both paths validate input. Preview renders only the selected view; a save
+// checks all layouts before committing the new values.
 func (a *App) applyThemeDraft(w http.ResponseWriter, r *http.Request, t *publicTheme) bool {
 	if !t.info.HasSettings {
 		fail(w, http.StatusNotFound, "该主题没有设置项")
@@ -114,7 +119,14 @@ func (a *App) applyThemeDraft(w http.ResponseWriter, r *http.Request, t *publicT
 	}
 	t.values, t.options, err = t.schema.resolve(root, t.info.ID, input.Values)
 	if err == nil {
-		err = t.validate()
+		for _, group := range t.schema.Groups {
+			if err = a.checkMedia(group.Fields, t.values); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil && r.Method == http.MethodPut {
+		err = a.validateTheme(*t)
 	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())

@@ -35,7 +35,7 @@ func TestPublicThemeLifecycle(t *testing.T) {
 	}
 	for _, route := range []string{"/", post.URL, "/pages/about"} {
 		w := editRequest(h, "GET", preview+"?"+url.Values{"path": {route}}.Encode(), nil)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), css) || !strings.Contains(w.Body.String(), "/pages/about") || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), css) || !strings.Contains(w.Body.String(), "/pages/about") || w.Header().Get("Content-Security-Policy") != siteCSP {
 			t.Fatalf("preview %s: %d %s", route, w.Code, w.Body.String())
 		}
 		for _, private := range []string{"YAML_NOT_PUBLIC", "PRIVATE_BODY", "COMMENT_NOT_PUBLIC"} {
@@ -53,7 +53,7 @@ func TestPublicThemeLifecycle(t *testing.T) {
 	if w := editRequest(h, "POST", api, map[string]string{"id": id}); w.Code != 200 || !strings.Contains(w.Body.String(), `"effective":"plain-journal"`) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := publicGet(a, "/"); w.Code != 200 || !strings.Contains(w.Body.String(), css) || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
+	if w := publicGet(a, "/"); w.Code != 200 || !strings.Contains(w.Body.String(), css) || w.Header().Get("Content-Security-Policy") != siteCSP {
 		t.Fatal("public theme not applied")
 	}
 	if w := publicGet(a, css); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
@@ -88,8 +88,8 @@ func TestPublicThemeLifecycle(t *testing.T) {
 	if w := editRequest(h, "POST", api, map[string]string{"id": id}); w.Code != 400 {
 		t.Fatal("invalid theme could be activated", w.Code)
 	}
-	if w := publicGet(a, "/"); w.Code != 200 || strings.Contains(w.Body.String(), css) {
-		t.Fatal("invalid theme did not fall back globally")
+	if w := publicGet(a, "/"); w.Code != 200 || !strings.Contains(w.Body.String(), css) {
+		t.Fatal("broken post template affected the home page")
 	}
 	if w := publicGet(a, post.URL); w.Code != 200 || !strings.Contains(w.Body.String(), "Complete article body") {
 		t.Fatal("fallback lost article")

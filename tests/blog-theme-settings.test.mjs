@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { initThemeSettings } from "../internal/web/static/theme-settings.mjs";
+import { contentInput, initThemeSettings } from "../internal/web/static/theme-settings.mjs";
 
 const read = (name) => readFileSync(new URL(`../internal/web/static/${name}`, import.meta.url), "utf8");
 const code = read("settings.js").split("// Public blog templates are independent of the workbench palette above.")[1].split("// General preferences")[0];
@@ -13,7 +13,7 @@ const themes = [
   { id: "broken", name: "Broken", error: "模板有误" },
 ];
 
-function setup(request) {
+function setup(request, menus = { beginThemeChange: () => true, endThemeChange() {} }, widgets) {
   const nodes = new Map();
   const element = () => ({
     textContent: "", value: "", hidden: true, disabled: false, children: [],
@@ -31,7 +31,8 @@ function setup(request) {
     return nodes.get(id);
   };
   const load = runInNewContext(`${code}\nloadBlogThemes`, {
-    $: get, URLSearchParams, request, initThemeSettings,
+    $: get, URLSearchParams, request, initThemeSettings, menus,
+    ...(widgets ? { widgets } : {}),
     alertAt(id, text = "") { Object.assign(get(id), { textContent: text, hidden: !text }); },
     el(tag, className, textContent) { return { ...element(), tag, className, textContent }; },
   });
@@ -109,13 +110,76 @@ test("list errors are retryable and failed activation keeps the active theme and
   assert.equal(ui.get("enable").disabled, false);
 });
 
-function editorFixture(t, handle) {
+test("saved previews use the selected theme endpoint for all new views and arbitrary page links", async () => {
+  const previews = {
+    page: "/pages/intro", category: "/archives?category=技术", tag: "/archives?tag=Go", search: "/archives?q=search", author: "/author", notFound: "/404",
+    pages: [{ title: "Intro", url: "/pages/intro" }, { title: "<script>links</script>", url: "/pages/all" }],
+  };
+  const ui = setup(async () => ({ active: "default", effective: "default", themes, previews }));
+  await ui.load();
+  ui.choose("journal");
+  const view = ui.get("view"), path = ui.get("path"), link = ui.get("preview-path");
+  const valid = target => {
+    const url = new URL(link.href, "https://site.example/");
+    assert.equal(url.pathname, "/admin/theme-preview/journal");
+    assert.deepEqual([...url.searchParams], [["path", target]]);
+  };
+  for (const target of [previews.category, previews.tag, previews.search, previews.author, previews.notFound, ...previews.pages.map(p => p.url)]) {
+    assert.ok(view.children.some(child => child.value === target));
+    view.value = target;
+    view.onchange();
+    valid(target);
+  }
+  path.value = "/archives?q=Go%20中文&limit=3&page=2";
+  path.oninput();
+  valid(path.value);
+  for (const value of ["/admin/", "/api/vault", "//example.org/", "https://example.org/", ""]) {
+    path.value = value;
+    path.oninput();
+    assert.equal(link.href, undefined);
+  }
+});
+
+test("theme change guard blocks unsaved menu loss, failed activation does not clear the menu draft", async () => {
+  const events = [];
+  let allow = false, succeed = false;
+  const ui = setup(async (_url, options) => {
+    if (options?.method === "POST") {
+      events.push("post");
+      if (!succeed) throw new Error("failure");
+    }
+    return { active: "default", effective: "default", themes };
+  }, { beginThemeChange: () => allow, endThemeChange: ok => events.push(ok) });
+  await ui.load();
+  ui.choose("journal");
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, []);
+  allow = true;
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["post", false]);
+  succeed = true;
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["post", false, "post", true]);
+});
+
+test("preview request accepts an actual 404 HTML response but not non-HTML errors", async () => {
+  const source = read("settings.js");
+  const handler = source.slice(source.indexOf("async function request("), source.indexOf("function el("));
+  const request = runInNewContext(`${handler}\nrequest`, { fetch: async url => url === "preview"
+    ? new Response("<h1>404</h1>", { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } })
+    : Response.json({ error: "not a preview" }, { status: 404 }) });
+  assert.equal(await request("preview", { html: true }), "<h1>404</h1>");
+  await assert.rejects(request("invalid", { html: true }), { status: 404 });
+  await assert.rejects(request("preview"), { status: 404 });
+});
+
+function editorFixture(t, handle, warnings = []) {
   const groups = [{ id: "home", title: "Home", fields: [
     { id: "visible", type: "boolean", label: "Visible", default: true },
     { id: "cards", type: "repeater", label: "Cards", maxItems: 2, default: [{ title: "default" }],
       fields: [{ id: "title", type: "text", label: "Title", default: "new" }] },
   ] }];
-  const data = { id: "journal", revision: "rev1", groups, values: { visible: true, cards: [{ title: "original" }] } };
+  const data = { id: "journal", revision: "rev1", groups, warnings, values: { visible: true, cards: [{ title: "original" }] } };
   const catalog = { active: "default", effective: "default", themes: themes.map(theme => ({ ...theme, hasSettings: theme.id === data.id })) };
   const ui = setup(async (url, options) => {
     if (url === "/admin/api/themes") return catalog;
@@ -176,7 +240,7 @@ test("theme editor saves ordered rows and explicit false without activating, res
   assert.deepEqual(writes[1].values, { visible: true, cards: [] });
 });
 
-test("draft preview is sandboxed, late replies are ignored and conflicts keep the draft", async t => {
+test("draft preview uses its own document, late replies are ignored and conflicts keep the draft", async t => {
   const pending = Promise.withResolvers();
   const calls = [];
   const ui = editorFixture(t, (url, options) => {
@@ -196,7 +260,7 @@ test("draft preview is sandboxed, late replies are ignored and conflicts keep th
   await preview.onclick();
   const frame = output.children[0];
   assert.equal(frame.tag, "iframe");
-  assert.equal(frame.sandbox, "");
+  assert.equal(frame.sandbox, undefined);
   assert.equal(frame.srcdoc, "<p>draft</p>");
   assert.equal(calls[1].options.method, "POST");
   assert.equal(calls[1].options.body.values.cards[0].title, "private draft");
@@ -213,4 +277,58 @@ test("draft preview is sandboxed, late replies are ignored and conflicts keep th
   assert.equal(ui.row(0).value, "original");
   ui.editor("cancel").onclick();
   assert.equal(ui.editor("fields").children.length, 0);
+});
+
+
+test("changed declarations show a warning and can be explicitly saved without editing unrelated fields", async t => {
+  const writes = [];
+  const ui = editorFixture(t, (_, options, data) => {
+    writes.push(options.method);
+    return { ...data, warnings: [], revision: "updated" };
+  }, ["removedSetting"]);
+  await ui.open();
+  assert.match(ui.editor("state").textContent, /removedSetting/);
+  assert.deepEqual(writes, []);
+  assert.equal(ui.editor("save").disabled, false);
+  await ui.submit();
+  assert.deepEqual(writes, ["PUT"]);
+  assert.doesNotMatch(ui.editor("state").textContent, /removedSetting/);
+  assert.equal(ui.editor("save").disabled, true);
+});
+
+test("theme activation locks widgets like menus and unlocks when widget confirmation is cancelled", async () => {
+  const events = [];
+  let allowWidgets = false;
+  const widgets = {
+    busy: false, dirty: true,
+    beginThemeChange: () => { events.push("widgets-begin"); return allowWidgets; },
+    endThemeChange: ok => events.push(`widgets-end:${ok}`),
+  };
+  const menus = { beginThemeChange: () => { events.push("menus-begin"); return true; }, endThemeChange: ok => events.push(`menus-end:${ok}`) };
+  const ui = setup(async (_url, options) => {
+    if (options?.method) events.push("post");
+    return { active: "default", effective: "default", themes };
+  }, menus, widgets);
+  await ui.load();
+  ui.choose("journal");
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["menus-begin", "widgets-begin", "menus-end:false"]);
+  allowWidgets = true;
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["menus-begin", "widgets-begin", "menus-end:false", "menus-begin", "widgets-begin", "post", "menus-end:true", "widgets-end:true"]);
+});
+
+test("integer number fields use step 1 while ordinary settings keep decimal steps", () => {
+  const el = (tag, className, textContent = "") => ({
+    tag, className, textContent, children: [], value: "", checked: false, step: "any", type: "",
+    append(...children) { this.children.push(...children); },
+    setAttribute(name, value) { this[name] = value; },
+    setCustomValidity(message) { this.validationMessage = message; },
+  });
+  const values = { count: 3, size: 16.5 };
+  const integer = contentInput({ id: "count", label: "篇数", type: "number", integer: true, default: 5 }, values, el, () => {}, false);
+  assert.equal(integer.children[1].type, "number");
+  assert.equal(integer.children[1].step, "1");
+  const decimal = contentInput({ id: "size", label: "字号", type: "number", default: 16 }, values, el, () => {}, false);
+  assert.equal(decimal.children[1].step, "any");
 });

@@ -3,6 +3,25 @@
   "version": "1.0.0",
   "description": "简洁的文字博客主题，包含文章列表、正文目录和独立页面。",
   "apiVersion": 2,
+  "menus": [
+    {"id":"primary", "label":"顶部导航"},
+    {"id":"footer", "label":"页脚导航"}
+  ],
+  "widgetAreas": [
+    {"id":"sidebar", "label":"侧栏"},
+    {"id":"post.after", "label":"文章底部"}
+  ],
+  "pluginDependencies": [
+    {"id":"local-playlist", "capability":"playlist.read", "version":1, "required":false}
+  ],
+  "postFields": [
+    {"id":"series", "type":"text", "label":"系列名称", "default":""}
+  ],
+  "pageFields": [
+    {"id":"subtitle", "type":"text", "label":"副标题", "default":""},
+    {"id":"bio", "type":"textarea", "label":"简介（个人简介模板）", "default":""},
+    {"id":"banner", "type":"image", "label":"页面横幅", "default":""}
+  ],
   "settings": "settings.json",
   "pageTemplates": [
     {

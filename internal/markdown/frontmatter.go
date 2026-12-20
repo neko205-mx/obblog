@@ -12,27 +12,31 @@ import (
 // PublicationFrontMatter contains only the top-level metadata fields eligible
 // for publication. Date is zero if there is no supported date.
 type PublicationFrontMatter struct {
-	Title      string
-	Date       time.Time
-	Tags       []string
-	Categories []string
+	Title                     string
+	Date                      time.Time
+	Tags                      []string
+	Categories                []string
+	Summary, Format           string
+	Sticky                    bool
+	CoverURL, CoverAttachment string
+	Fields                    map[string]any
 }
 
 // ExtractPublicationFrontMatter is intentionally separate from Extract, whose
 // vault-wide tags include inline tags and nested properties. Do not evaluate
 // aliases or merge keys: those could make private properties public indirectly.
-func ExtractPublicationFrontMatter(raw []byte) PublicationFrontMatter {
+func ExtractPublicationFrontMatter(raw []byte) (PublicationFrontMatter, error) {
 	_, properties := splitFrontmatter(normalize(raw))
 	if properties == "" {
-		return PublicationFrontMatter{}
+		return PublicationFrontMatter{}, nil
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(properties), &doc); err != nil || len(doc.Content) != 1 {
-		return PublicationFrontMatter{}
+		return PublicationFrontMatter{}, nil
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		return PublicationFrontMatter{}
+		return PublicationFrontMatter{}, nil
 	}
 
 	fields := map[string]*yaml.Node{}
@@ -42,7 +46,7 @@ func ExtractPublicationFrontMatter(raw []byte) PublicationFrontMatter {
 			continue
 		}
 		switch key.Value {
-		case "title", "date", "tags", "categories":
+		case "title", "date", "tags", "categories", "publicFields":
 			if _, duplicate := fields[key.Value]; duplicate {
 				fields[key.Value] = nil // Ambiguous fields are ignored, not resolved by order.
 			} else {
@@ -50,12 +54,18 @@ func ExtractPublicationFrontMatter(raw []byte) PublicationFrontMatter {
 			}
 		}
 	}
-	return PublicationFrontMatter{
+	meta := PublicationFrontMatter{
 		Title:      publicationLabel(fields["title"]),
 		Date:       publicationDate(fields["date"]),
 		Tags:       publicationLabels(fields["tags"], true),
 		Categories: publicationLabels(fields["categories"], false),
 	}
+	if node, ok := fields["publicFields"]; ok {
+		if err := meta.extractPublicFields(node); err != nil {
+			return PublicationFrontMatter{}, err
+		}
+	}
+	return meta, nil
 }
 
 func publicationLabel(n *yaml.Node) string {

@@ -26,19 +26,36 @@
       </div>
     </section>
     {{end}}
-    <section aria-label="文章列表">
-      {{range .Posts}}
-      <article class="journal-row">
-        <time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>
-        <div>
-          <h2><a href="{{.URL}}">{{.Title}}</a></h2>
-          {{if $.Options.showExcerpts}}{{with .Excerpt}}<p>{{.}}</p>{{end}}{{end}}
-        </div>
-      </article>
-      {{else}}
-      <p class="journal-muted">暂无已发布文章。</p>
+    <div class="journal-feed-layout">
+      <div class="journal-feed">
+        <section aria-label="文章列表">
+          <p class="journal-meta journal-muted">共 {{.Pagination.Total}} 篇文章</p>
+          {{range .Posts}}
+          <article class="journal-row">
+            <time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>
+            <div>
+              {{with .CoverURL}}<img class="feed-cover" src="{{.}}" alt="" loading="lazy">{{end}}
+              {{if .Sticky}}<small>置顶</small> {{end}}{{with .Fields.series}}<small>{{.}}</small>{{end}}
+              <h2><a href="{{.URL}}">{{.Title}}</a></h2>
+              {{if $.Options.showExcerpts}}{{with .Excerpt}}<p>{{.}}</p>{{end}}{{end}}
+            </div>
+          </article>
+          {{else}}
+          <p class="journal-muted">暂无已发布文章。</p>
+          {{end}}
+        </section>
+        {{with .Pagination}}{{if or .PrevURL .NextURL}}
+        <nav class="journal-pagination" aria-label="文章分页">
+          {{with .PrevURL}}<a rel="prev" href="{{.}}">← 上一页</a>{{end}}
+          <span>第 {{.Page}} / {{.TotalPages}} 页</span>
+          {{with .NextURL}}<a rel="next" href="{{.}}">下一页 →</a>{{end}}
+        </nav>
+        {{end}}{{end}}
+      </div>
+      {{with .Slot "sidebar"}}
+      <aside class="journal-widgets" aria-label="侧栏小工具">{{template "journal-widgets" .}}</aside>
       {{end}}
-    </section>
+    </div>
   </main>
   {{template "journal-footer" .}}
 </body>

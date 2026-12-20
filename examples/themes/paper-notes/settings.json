@@ -4,6 +4,7 @@
       "id": "reading",
       "title": "阅读版式",
       "fields": [
+        {"id": "defaultCover", "label": "文章默认封面", "description": "只在文章没有指定封面时显示。", "type": "image", "default": ""},
         {"id": "showOutline", "label": "显示文章和独立页目录", "type": "boolean", "default": true},
         {"id": "fontSize", "label": "正文字号（像素）", "type": "number", "min": 14, "max": 24, "default": 16}
       ]
@@ -12,6 +13,7 @@
       "id": "footer",
       "title": "页脚",
       "fields": [
+        {"id": "audioURL", "label": "音频直链", "description": "HTTPS 或站内音频地址。填写后显示播放器，不自动播放。", "type": "url", "default": ""},
         {"id": "markerColor", "label": "链接标记颜色", "type": "color", "default": "#406c50"},
         {
           "id": "social", "label": "社交链接", "type": "repeater", "maxItems": 8, "default": [],

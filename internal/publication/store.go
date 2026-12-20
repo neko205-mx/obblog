@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -26,6 +27,12 @@ import (
 )
 
 type Article struct {
+	Summary     string                  `json:"summary,omitempty"`
+	Sticky      bool                    `json:"sticky,omitempty"`
+	Format      string                  `json:"format,omitempty"`
+	CoverURL    string                  `json:"coverURL,omitempty"`
+	CoverBlob   string                  `json:"coverBlob,omitempty"`
+	Fields      map[string]any          `json:"fields,omitempty"`
 	ID          string                  `json:"id"`
 	Path        string                  `json:"path"`
 	Title       string                  `json:"title"`
@@ -65,17 +72,21 @@ type BlogMetadata struct {
 // Embedding BlogMetadata preserves the flat blog object in publications.json.
 type Blog struct {
 	BlogMetadata
-	Pages       []*BlogPage `json:"pages"`
-	PublicTheme string      `json:"publicTheme"`
+	Pages        []*BlogPage                  `json:"pages"`
+	PublicTheme  string                       `json:"publicTheme"`
+	Menus        []Menu                       `json:"menus,omitempty"`
+	MenuBindings map[string]map[string]string `json:"menuBindings,omitempty"`
+	MenuNonce    string                       `json:"menuNonce,omitempty"`
 }
 
 type Store struct {
-	mu       sync.RWMutex
-	dir      string
-	articles map[string]*Article
-	blog     *Blog
-	values   map[string]bool
-	gitHead  string
+	mu         sync.RWMutex
+	dir        string
+	articles   map[string]*Article
+	blog       *Blog
+	values     map[string]bool
+	gitHead    string
+	generation uint64 // In-memory public snapshot revision, scoped to this store.
 }
 
 func Open(data, source string) (*Store, error) {
@@ -148,6 +159,31 @@ func (s *Store) Snapshot() map[string]*Article {
 	return cloneMap(s.articles)
 }
 
+// SearchState reads just the publication revision and page template IDs. Their
+// order matches PublicSnapshot when both reads have the same generation.
+func (s *Store) SearchState() (generation uint64, theme string, templates [PageLimit]string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i, page := range s.blog.Pages {
+		templates[i] = page.Template
+	}
+	return s.generation, s.blog.PublicTheme, templates
+}
+
+// PublicSnapshot keeps navigation, search and post visibility at the same
+// publication revision. Articles are immutable after publication.
+func (s *Store) PublicSnapshot() (map[string]*Article, *Blog, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	visible := make(map[string]*Article)
+	for name, article := range s.articles {
+		if article.Enabled {
+			visible[name] = article
+		}
+	}
+	return visible, cloneBlog(s.blog), s.generation
+}
+
 func cloneMap(source map[string]*Article) map[string]*Article {
 	result := make(map[string]*Article, len(source))
 	for name, article := range source {
@@ -217,21 +253,21 @@ func referenceKey(target string, wiki bool) string {
 	return "markdown:" + target
 }
 
-// Set toggles one copy or changes its date. Repeating an enabled toggle does not
-// silently refresh the body; Refresh is tied to explicit sync/save operations.
-func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, head, revision string) (*Article, error) {
+// SetWithChanges changes publication state or date and returns committed
+// transitions. Repeating an enable does not implicitly refresh the body.
+func (s *Store) SetWithChanges(v *vault.Vault, name string, enabled bool, date *time.Time, head, revision string) (*Article, []ArticleChange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := cloneMap(s.articles)
 	previous := next[name]
 	if !vault.ValidPath(name) || vault.Kind(name) != "note" {
-		return nil, fs.ErrNotExist
+		return nil, nil, fs.ErrNotExist
 	}
 	if previous == nil && !enabled {
-		return nil, fs.ErrNotExist
+		return nil, nil, fs.ErrNotExist
 	}
 	if date != nil && (date.IsZero() || date.Year() < 1 || date.Year() > 9999 || date.After(time.Now().Add(time.Minute))) {
-		return nil, errors.New("发布时间不能晚于当前时间")
+		return nil, nil, errors.New("发布时间不能晚于当前时间")
 	}
 	var article Article
 	if previous != nil {
@@ -239,7 +275,7 @@ func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, 
 	} else {
 		id := make([]byte, 16)
 		if _, err := rand.Read(id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		now := time.Now().UTC()
 		article = Article{ID: hex.EncodeToString(id), Path: name, PublishedAt: now, UpdatedAt: now, UseFrontMatterDate: true}
@@ -250,15 +286,15 @@ func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, 
 	}
 	if enabled && (previous == nil || !previous.Enabled) {
 		if revision == "" {
-			return nil, vault.ErrConflict
+			return nil, nil, vault.ErrConflict
 		}
 		snapshot, err := v.Scan()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		copy, err := s.copy(v, snapshot, &article, revision)
+		copy, err := s.copy(v, snapshot, &article, revision, s.articles)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		article = *copy
 	}
@@ -267,13 +303,18 @@ func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, 
 	if s.gitHead != "" {
 		head = s.gitHead
 	}
-	if err := s.persist(next, s.blog, head); err != nil {
-		return nil, err
+	before := map[string]*Article{}
+	if previous != nil {
+		before[name] = previous
 	}
-	return &article, nil
+	changes := changesBetween(before, map[string]*Article{name: &article})
+	if err := s.persist(next, s.blog, head); err != nil {
+		return nil, nil, err
+	}
+	return &article, changes, nil
 }
 
-func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, expected string) (*Article, error) {
+func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, expected string, targets map[string]*Article) (*Article, error) {
 	raw, _, err := v.ReadNote(previous.Path)
 	if err != nil {
 		return nil, err
@@ -283,13 +324,20 @@ func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article
 	if expected != "" && vault.Revision(raw) != expected {
 		return nil, vault.ErrConflict
 	}
-	return s.copySource(v, snapshot, previous, raw)
+	return s.copySource(v, snapshot, previous, raw, targets)
 }
 
-func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, raw []byte) (*Article, error) {
+func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, raw []byte, targets map[string]*Article) (*Article, error) {
 	article := *previous
 	article.Source = string(raw)
-	meta := markdown.ExtractPublicationFrontMatter(raw)
+	meta, err := markdown.ExtractPublicationFrontMatter(raw)
+	if err != nil {
+		return nil, err
+	}
+	article.Summary, article.Sticky, article.Format, article.Fields = meta.Summary, meta.Sticky, meta.Format, meta.Fields
+	if err := s.prepareCover(v, snapshot, &article, meta); err != nil {
+		return nil, err
+	}
 	article.Title, article.Tags, article.Categories = meta.Title, meta.Tags, meta.Categories
 	if article.UseFrontMatterDate && !meta.Date.IsZero() && !meta.Date.After(time.Now()) {
 		article.PublishedAt = meta.Date
@@ -325,7 +373,10 @@ func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *A
 		article.Assets[entry.Path] = blob
 	}
 	article.Enabled = true
-	rendered, err := Render(&article, map[string]*Article{article.Path: &article})
+	if targets == nil {
+		targets = map[string]*Article{article.Path: &article}
+	}
+	rendered, err := Render(&article, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -342,11 +393,13 @@ func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *A
 	newAssets, _ := json.Marshal(article.Assets)
 	old := *previous
 	old.Enabled = true
-	oldRendered, err := Render(&old, map[string]*Article{old.Path: &old})
+	oldRendered, err := Render(&old, targets)
 	if err != nil {
 		return nil, err
 	}
 	if previous.References != nil && (oldRendered.HTML != rendered.HTML || previous.Title != article.Title || string(oldAssets) != string(newAssets) ||
+		previous.Summary != article.Summary || previous.Sticky != article.Sticky || previous.Format != article.Format ||
+		previous.PublicCoverURL() != article.PublicCoverURL() || !maps.Equal(previous.Fields, article.Fields) ||
 		!slices.Equal(previous.Tags, article.Tags) || !slices.Equal(previous.Categories, article.Categories)) {
 		article.UpdatedAt = time.Now().UTC()
 		article.Revised = true
@@ -360,8 +413,12 @@ func (s *Store) copyAsset(v *vault.Vault, name string) (string, error) {
 		return "", err
 	}
 	defer source.Close()
+	return s.writeBlob(source, strings.ToLower(path.Ext(name)))
+}
+
+func (s *Store) writeBlob(source io.Reader, ext string) (string, error) {
 	dir := filepath.Join(s.dir, "blobs")
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	f, err := os.CreateTemp(dir, ".copy-")
@@ -380,32 +437,39 @@ func (s *Store) copyAsset(v *vault.Vault, name string) (string, error) {
 	if err = f.Close(); err != nil {
 		return "", err
 	}
-	blob := hex.EncodeToString(hash.Sum(nil)) + strings.ToLower(path.Ext(name))
+	blob := hex.EncodeToString(hash.Sum(nil)) + ext
 	if err = os.Rename(f.Name(), filepath.Join(dir, blob)); err != nil {
 		return "", err
 	}
 	return blob, nil
 }
 
-// Refresh publishes only enabled notes. Removed sources are withdrawn; the
-// original ID and publication date policy are retained for re-publication.
-func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, saved *vault.SavedNote) error {
+// RefreshWithChanges reports only public transitions. Renames and private
+// YAML/comment edits keep the same revision and produce no event.
+func (s *Store) RefreshWithChanges(v *vault.Vault, renames map[string]string, head string, saved *vault.SavedNote) ([]ArticleChange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.articles) == 0 {
-		return nil
+		return nil, nil
 	}
 	snapshot, err := v.Scan()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	next := cloneMap(s.articles)
+	// Both renders use the same public identities. Keep old paths for the
+	// previous copy and add new ones only for moves that actually succeeded.
+	targets := s.articles
+	if len(renames) != 0 {
+		targets = cloneMap(s.articles)
+	}
 	for old, name := range renames {
 		if article := next[old]; article != nil && next[name] == nil && vault.ValidPath(name) && vault.Kind(name) == "note" {
 			moved := *article
 			moved.Path = name
 			delete(next, old)
 			next[name] = &moved
+			targets[name] = &moved
 		}
 	}
 	for name, previous := range next {
@@ -415,7 +479,7 @@ func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, 
 		var expected string
 		if saved != nil && saved.Path == name {
 			if snapshot.Files[name] == nil || saved.Revision == "" {
-				return vault.ErrConflict
+				return nil, vault.ErrConflict
 			}
 			expected = saved.Revision
 		}
@@ -425,13 +489,17 @@ func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, 
 			next[name] = &removed
 			continue
 		}
-		article, err := s.copy(v, snapshot, previous, expected)
+		article, err := s.copy(v, snapshot, previous, expected, targets)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		next[name] = article
 	}
-	return s.persist(next, s.blog, head)
+	changes := changesBetween(s.articles, next)
+	if err := s.persist(next, s.blog, head); err != nil {
+		return nil, err
+	}
+	return changes, nil
 }
 
 func (s *Store) Head() string {
@@ -448,6 +516,7 @@ func (s *Store) persist(next map[string]*Article, blog *Blog, head string) error
 	s.articles = next
 	s.blog = blog
 	s.gitHead = head
+	s.generation++
 	return nil
 }
 
@@ -460,6 +529,10 @@ func (s *Store) OpenAsset(id, blob string) (*os.File, string, error) {
 	for _, article := range s.articles {
 		if article.ID != id || !article.Enabled {
 			continue
+		}
+		if blob == article.CoverBlob {
+			f, err := os.Open(filepath.Join(s.dir, "blobs", blob))
+			return f, "cover" + path.Ext(blob), err
 		}
 		for name, stored := range article.Assets {
 			if stored == blob {
@@ -520,9 +593,12 @@ func normalizeBlogMetadata(b BlogMetadata) (BlogMetadata, error) {
 
 func cloneBlog(b *Blog) *Blog {
 	out := *b
+	out.Menus = cloneMenus(b.Menus)
+	out.MenuBindings = cloneMenuBindings(b.MenuBindings)
 	out.Pages = make([]*BlogPage, 0, len(b.Pages))
 	for _, page := range b.Pages {
 		copied := *page
+		copied.ThemeFields = cloneThemeFields(page.ThemeFields)
 		out.Pages = append(out.Pages, &copied)
 	}
 	return &out

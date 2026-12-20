@@ -10,6 +10,7 @@ import (
 )
 
 type themeSettingsResponse struct {
+	Warnings     []string
 	ID, Revision string
 	Groups       []themeSettingsGroup
 	Values       map[string]any
@@ -70,7 +71,7 @@ func TestThemeSettingsPreviewSaveAndSwitch(t *testing.T) {
 	}
 	for _, path := range paths {
 		w := editRequest(h, "POST", preview+"?"+url.Values{"path": {path}}.Encode(), draft)
-		if w.Code != 200 || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
+		if w.Code != 200 || w.Header().Get("Content-Security-Policy") != siteCSP {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		check(path, w.Body.String())

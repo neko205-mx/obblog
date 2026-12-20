@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head>
+  <title>{{.Page.Title}} · {{.Site.Title}}</title>
+  {{template "paper-head" .}}
+  {{.PageStyles}}
+</head>
+<body id="top" class="paper-notes">
+{{template "paper-header" .}}
+<main id="content" class="paper-wrap paper-timeline">
+  <header>
+    <p class="paper-meta">共 {{.Pagination.Total}} 篇文章</p>
+    <h1>{{.Page.Title}}</h1>
+    {{with .Page.Fields.subtitle}}<p>{{.}}</p>{{end}}
+    {{with .Page.Fields.banner}}<img class="feed-cover" src="{{.}}" alt="">{{end}}
+    <div class="article-body">{{.Content}}</div>
+  </header>
+  {{$month := ""}}
+  {{range .Posts}}
+    {{if ne $month (month .PublishedAt)}}
+      {{$month = month .PublishedAt}}
+      <h2>{{$month}}</h2>
+    {{end}}
+    <article>
+      <time datetime="{{isoDate .PublishedAt}}">{{.DateShort}}</time>
+      <a href="{{.URL}}">{{.Title}}</a>
+      {{if $.Page.Fields.showWords}}<small>{{.Words}} 字</small>{{end}}
+    </article>
+  {{else}}<p>暂无文章。</p>{{end}}
+  {{template "paper-pagination" .Pagination}}
+</main>
+{{template "paper-footer" .}}
+</body>
+</html>

@@ -1,3 +1,8 @@
+{{define "menu-items"}}{{range .}}
+  {{if .Children}}<details class="nav-branch"><summary>{{.Title}}</summary><div>
+    <a href="{{.URL}}">{{.Title}}</a>{{template "menu-items" .Children}}
+  </div></details>{{else}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
+{{end}}{{end}}
 {{define "paper-head"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -6,21 +11,30 @@
 <link rel="stylesheet" href="{{asset "style.css"}}">
 {{end}}
 {{define "paper-header"}}
+<div data-ob-page>
 <a class="paper-skip" href="#content">跳到正文</a>
 <header class="paper-header"><div class="paper-wrap paper-bar">
   <a class="paper-brand" href="/">{{.Site.Title}}</a>
   <nav aria-label="站点导航">
-    <a href="/"{{if not (or .Post .Page .Archive)}} aria-current="page"{{end}}>首页</a>
+    {{if not .PrimaryBound}}
+    <a href="/"{{if eq .View "index"}} aria-current="page"{{end}}>首页</a>
     <a href="{{.Site.ArchiveURL}}"{{if .Archive}} aria-current="page"{{end}}>归档</a>
     <a href="{{.Site.ArchiveURL}}#categories">分类</a>
     <a href="{{.Site.ArchiveURL}}#tags">标签</a>
-    {{range .Site.Navigation}}<a href="{{.URL}}"{{if $.Page}}{{if eq $.Page.URL .URL}} aria-current="page"{{end}}{{end}}>{{.Title}}</a>{{end}}
+    {{end}}
+    {{template "menu-items" .Menus.primary}}
+    <span class="paper-tools" hidden>
+      <button type="button" data-search>搜索</button>
+      <button type="button" data-size aria-label="切换正文字号">Aa</button>
+      <button type="button" data-mode>配色</button>
+    </span>
   </nav>
 </div></header>
 {{end}}
 {{define "paper-footer"}}
 <footer class="paper-wrap paper-footer">
   <span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span>
+  {{with .Menus.footer}}<nav class="paper-social" aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}
   {{with .Options.social}}
   <nav class="paper-social" aria-label="社交链接" style="--marker: {{$.Options.markerColor}}">
     {{range .}}{{if .link}}<a href="{{.link}}">{{if .label}}{{.label}}{{else}}{{.link}}{{end}}</a>{{end}}{{end}}
@@ -28,6 +42,12 @@
   {{end}}
   <a href="#top">返回顶部 ↑</a>
 </footer>
+<dialog class="paper-dialog" id="paper-search" aria-label="全文搜索">
+  <div class="paper-dialog-bar"><input type="search" placeholder="搜索文章和页面" aria-label="搜索文章和页面"><button type="button" data-close>关闭</button></div>
+  <p role="status"></p><ul></ul><a href="/archives" data-fallback>浏览归档</a>
+</dialog>
+<dialog class="paper-dialog" id="paper-photo" aria-label="查看大图"><button type="button" data-close>关闭</button><img alt=""></dialog>
+</div>
 {{end}}
 {{define "paper-content"}}
 <div class="paper-reading">
@@ -37,9 +57,35 @@
   </ul></details></aside>{{end}}
 </div>
 {{end}}
+{{define "paper-pagination"}}
+{{with .}}{{if or .PrevURL .NextURL}}
+<nav class="paper-pagination" aria-label="文章分页">
+  {{with .PrevURL}}<a rel="prev" href="{{.}}">← 上一页</a>{{end}}
+  <span>第 {{.Page}} / {{.TotalPages}} 页</span>
+  {{with .NextURL}}<a rel="next" href="{{.}}">下一页 →</a>{{end}}
+</nav>
+{{end}}{{end}}
+{{end}}
 {{define "paper-post-meta"}}
 <div class="paper-meta"><time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{range .Categories}}<a href="{{.URL}}">{{.Name}}</a>{{end}}</div>
 {{end}}
 {{define "paper-terms"}}
 <ul class="paper-terms" role="list">{{range .}}<li><a href="{{.URL}}"{{if .Selected}} aria-current="true"{{end}}>{{.Name}} <small>{{.Count}}</small></a></li>{{else}}<li>暂无</li>{{end}}</ul>
 {{end}}
+
+{{define "paper-widgets"}}{{range .}}{{$widget := .}}
+<section class="paper-widget paper-widget-{{.Type}}">
+  {{with .Title}}<h2>{{.}}</h2>{{end}}
+  {{if eq .Type "author"}}{{with .Author}}<div class="paper-widget-author">
+    {{with .AvatarURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+    {{with .Name}}<strong>{{.}}</strong>{{end}}
+    {{with .Bio}}<div class="paper-widget-bio">{{.}}</div>{{end}}
+    {{with .URL}}<a href="{{.}}">了解更多 →</a>{{end}}
+  </div>{{end}}
+  {{else if eq .Type "recent-posts"}}<ul class="paper-widget-list">{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a>{{if $widget.ShowDate}}<time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "tag-cloud"}}<ul class="paper-widget-terms">{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "categories"}}<ul class="paper-widget-terms">{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if .Cards}}<ul class="paper-widget-cards">{{range .Cards}}<li>{{with .Image}}<img src="{{.}}" alt="" loading="lazy">{{end}}{{if .URL}}<a href="{{.}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}{{with .Meta}}<small>{{.}}</small>{{end}}</li>{{end}}</ul>
+  {{end}}
+</section>
+{{end}}{{end}}

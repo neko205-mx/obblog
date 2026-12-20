@@ -178,15 +178,13 @@ export class NoteEditor {
       });
       if (!this.active || id !== this.previewID) return;
       const preview = $("editor-preview");
-      // Theme fragments are not Markdown renderer output. Keep them out of the
-      // same-origin settings document, even when the theme is trusted locally.
-      if (this.page && typeof result.sandboxHTML === "string" && result.sandboxHTML) {
+      // Keep the theme layout and styles separate from the editor controls.
+      if (this.page && typeof result.previewHTML === "string" && result.previewHTML) {
         const frame = document.createElement("iframe");
         frame.className = "page-template-frame";
         frame.title = "独立页面模板预览";
-        frame.setAttribute("sandbox", "");
         frame.referrerPolicy = "no-referrer";
-        frame.srcdoc = result.sandboxHTML;
+        frame.srcdoc = result.previewHTML;
         preview.replaceChildren(frame);
       } else {
         // Ordinary pages (including the built-in template) return safe HTML.
@@ -195,7 +193,7 @@ export class NoteEditor {
       if (this.page) {
         const title = document.createElement("h1");
         title.textContent = $("page-title").value.trim() || "未命名页面";
-        preview.prepend(title);
+        if (!result.previewHTML) preview.prepend(title);
         this.showTemplateWarning(result.templateWarning);
       } else if (result.properties) {
         const properties = document.createElement("pre");

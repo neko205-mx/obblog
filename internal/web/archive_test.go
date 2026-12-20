@@ -72,7 +72,7 @@ func TestPublicArchiveAndPostsAPI(t *testing.T) {
 	if strings.Contains(publicGet(a, "/api/posts").Body.String(), "DRAFT_TAG") {
 		t.Fatal("live draft changed the archive")
 	}
-	if _, err := a.publications.Set(a.vault, "first.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "first.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	result = decodePageResponse[response](t, publicGet(a, "/api/posts"), 200)
@@ -97,7 +97,7 @@ func TestPublicArchiveThemeFallbackAndOverride(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "archive.html"), []byte(`<main>{{.Archive.Title}} CUSTOM_ARCHIVE {{.Archive.Matches}}</main>`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if w := publicGet(a, "/archives"); w.Code != 200 || !strings.Contains(w.Body.String(), "CUSTOM_ARCHIVE") || w.Header().Get("Content-Security-Policy") != externalThemeCSP {
+	if w := publicGet(a, "/archives"); w.Code != 200 || !strings.Contains(w.Body.String(), "CUSTOM_ARCHIVE") || w.Header().Get("Content-Security-Policy") != siteCSP {
 		t.Fatal("theme archive did not load safely")
 	}
 }

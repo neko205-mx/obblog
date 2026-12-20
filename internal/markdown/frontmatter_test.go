@@ -23,7 +23,10 @@ notes:
 
 #正文标签
 `, "\n", "\r\n"))
-	got := ExtractPublicationFrontMatter(raw)
+	got, err := ExtractPublicationFrontMatter(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := PublicationFrontMatter{
 		Title: "中文标题", Date: time.Date(2025, 11, 22, 16, 0, 0, 0, time.UTC),
 		Tags: []string{"Go", "知识管理", "2025"}, Categories: []string{"公开 分类"},
@@ -41,7 +44,11 @@ func TestPublicationFrontMatterBoundsLabels(t *testing.T) {
 		fmt.Fprintf(&source, "\n  - 标签%d", i)
 	}
 	source.WriteString("\n---\n")
-	got := ExtractPublicationFrontMatter([]byte(source.String())).Tags
+	meta, err := ExtractPublicationFrontMatter([]byte(source.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := meta.Tags
 	if len(got) != 64 || got[0] != "标签0" || got[63] != "标签63" {
 		t.Fatalf("expected bounded labels in source order; got %v", got)
 	}
@@ -62,7 +69,10 @@ cover: '[[私有图片.png]]'`},
 		{"duplicates", "tags: [a]\ntags: [b]\ntags: [c]\ntitle: one\ntitle: two"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ExtractPublicationFrontMatter([]byte("---\n" + tc.yaml + "\n---\n#正文标签"))
+			got, err := ExtractPublicationFrontMatter([]byte("---\n" + tc.yaml + "\n---\n#正文标签"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !reflect.DeepEqual(got, PublicationFrontMatter{}) {
 				t.Fatalf("unexpected public properties: %+v", got)
 			}
@@ -82,7 +92,11 @@ func TestPublicationFrontMatterDates(t *testing.T) {
 		{"2025", ""},
 	} {
 		t.Run(tc.date, func(t *testing.T) {
-			got := ExtractPublicationFrontMatter([]byte("---\ndate: " + tc.date + "\n---\n")).Date
+			meta, err := ExtractPublicationFrontMatter([]byte("---\ndate: " + tc.date + "\n---\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := meta.Date
 			if tc.want == "" {
 				if !got.IsZero() {
 					t.Fatalf("accepted an invalid date: %s", got)

@@ -3,13 +3,17 @@ package publication
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"obblog/internal/markdown"
 )
 
 const (
@@ -31,20 +35,23 @@ var (
 // BlogPage is the on-disk page format. Revisions and URLs are constructed from
 // the record and are intentionally not written to publications.json.
 type BlogPage struct {
-	Slug      string    `json:"slug"`
-	Title     string    `json:"title"`
-	Source    string    `json:"source"`
-	Template  string    `json:"template,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ThemeFields map[string]map[string]any `json:"themeFields,omitempty"`
+	Slug        string                    `json:"slug"`
+	Title       string                    `json:"title"`
+	Source      string                    `json:"source"`
+	Template    string                    `json:"template,omitempty"`
+	CreatedAt   time.Time                 `json:"createdAt"`
+	UpdatedAt   time.Time                 `json:"updatedAt"`
 }
 
 // PageInput contains the user-editable fields, not timestamps or revision.
 type PageInput struct {
-	Slug     string `json:"slug"`
-	Title    string `json:"title"`
-	Source   string `json:"source"`
-	Template string `json:"template,omitempty"`
+	FieldTheme string         `json:"fieldTheme,omitempty"`
+	Fields     map[string]any `json:"fields,omitempty"`
+	Slug       string         `json:"slug"`
+	Title      string         `json:"title"`
+	Source     string         `json:"source"`
+	Template   string         `json:"template,omitempty"`
 }
 
 // PageSummary excludes source for listing, but carries the revision needed to
@@ -63,6 +70,9 @@ func (p BlogPage) Summary() PageSummary {
 	return PageSummary{p.Slug, p.Title, p.CreatedAt, p.UpdatedAt, p.revision(), PageURL(p.Slug), p.Template}
 }
 
+// Revision exposes the page revision for committed page events.
+func (p BlogPage) Revision() string { return p.revision() }
+
 func (p BlogPage) revision() string {
 	// Include all editable fields and the server-generated timestamps so even an
 	// edit reverted to its old content doesn't make an earlier revision current.
@@ -73,7 +83,35 @@ func (p BlogPage) revision() string {
 	if p.Template != "" {
 		fmt.Fprintf(h, "%d:%s", len(p.Template), p.Template)
 	}
+	if len(p.ThemeFields) > 0 {
+		_ = json.NewEncoder(h).Encode(p.ThemeFields)
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func cloneThemeFields(src map[string]map[string]any) map[string]map[string]any {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]map[string]any, len(src))
+	for id, fields := range src {
+		out[id] = maps.Clone(fields)
+	}
+	return out
+}
+
+func (p *BlogPage) applyFields(input PageInput) error {
+	if input.Fields == nil && input.FieldTheme == "" {
+		return nil
+	}
+	if !templateThemeID.MatchString(input.FieldTheme) || input.Fields == nil || !markdown.ValidContentFields(input.Fields) {
+		return ErrInvalidPage
+	}
+	if p.ThemeFields == nil {
+		p.ThemeFields = map[string]map[string]any{}
+	}
+	p.ThemeFields[input.FieldTheme] = maps.Clone(input.Fields)
+	return nil
 }
 
 func validPageSlug(slug string) bool {
@@ -147,6 +185,7 @@ func (s *Store) Page(slug string) *BlogPage {
 	defer s.mu.RUnlock()
 	if i := pageIndex(s.blog.Pages, slug); i >= 0 {
 		page := *s.blog.Pages[i]
+		page.ThemeFields = cloneThemeFields(page.ThemeFields)
 		return &page
 	}
 	return nil
@@ -167,12 +206,17 @@ func (s *Store) CreatePage(input PageInput) (BlogPage, error) {
 	}
 	now := time.Now().UTC()
 	page := BlogPage{Slug: input.Slug, Title: input.Title, Source: input.Source, Template: input.Template, CreatedAt: now, UpdatedAt: now}
+	if err := page.applyFields(input); err != nil {
+		return BlogPage{}, err
+	}
 	next := cloneBlog(s.blog)
 	next.Pages = append(next.Pages, &page)
 	if err := s.persist(s.articles, next, s.gitHead); err != nil {
 		return BlogPage{}, err
 	}
-	return page, nil
+	result := page
+	result.ThemeFields = cloneThemeFields(page.ThemeFields)
+	return result, nil
 }
 
 func (s *Store) UpdatePage(original string, input PageInput, revision string) (BlogPage, error) {
@@ -198,12 +242,18 @@ func (s *Store) UpdatePage(original string, input PageInput, revision string) (B
 		now = previous.UpdatedAt.UTC().Add(time.Nanosecond)
 	}
 	page := BlogPage{Slug: input.Slug, Title: input.Title, Source: input.Source, Template: input.Template, CreatedAt: previous.CreatedAt, UpdatedAt: now}
+	page.ThemeFields = cloneThemeFields(previous.ThemeFields)
+	if err := page.applyFields(input); err != nil {
+		return BlogPage{}, err
+	}
 	next := cloneBlog(s.blog)
 	next.Pages[i] = &page
 	if err := s.persist(s.articles, next, s.gitHead); err != nil {
 		return BlogPage{}, err
 	}
-	return page, nil
+	result := page
+	result.ThemeFields = cloneThemeFields(page.ThemeFields)
+	return result, nil
 }
 
 func (s *Store) DeletePage(slug, revision string) error {

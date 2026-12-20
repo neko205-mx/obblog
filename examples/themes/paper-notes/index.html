@@ -4,11 +4,16 @@
 <body id="top" class="paper-notes">
 {{template "paper-header" .}}
 <main id="content" class="paper-wrap paper-feed" aria-label="最新文章">
+  <div class="paper-meta">共 {{.Pagination.Total}} 篇文章</div>
   {{range .Posts}}<article class="paper-card paper-entry">
+    {{with or .CoverURL $.Options.defaultCover}}<img class="feed-cover" src="{{.}}" alt="" loading="lazy">{{end}}
+    {{if .Sticky}}<small>置顶</small> {{end}}{{with .Fields.series}}<small>{{.}}</small>{{end}}
     <h2><a href="{{.URL}}">{{.Title}}</a></h2>
     {{with .Excerpt}}<p>{{.}}</p>{{end}}
     {{template "paper-post-meta" .}}
   </article>{{else}}<div class="paper-card">暂无已发布文章</div>{{end}}
+  {{template "paper-pagination" .Pagination}}
+  {{with .Slot "sidebar"}}<section class="paper-widgets" aria-label="小工具">{{template "paper-widgets" .}}</section>{{end}}
 </main>
 {{template "paper-footer" .}}
 </body>

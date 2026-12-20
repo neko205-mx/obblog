@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"obblog/internal/config"
+	"obblog/internal/events"
 	"obblog/internal/gitsync"
 	"obblog/internal/graph"
 	"obblog/internal/markdown"
@@ -29,26 +30,42 @@ import (
 var assets embed.FS
 
 type App struct {
-	vault        *vault.Vault
-	testMode     bool
-	auth         authentication
-	git          *gitsync.Service
-	publications *publication.Store
-	updates      *updater.Checker
-	installMu    sync.Mutex
-	installing   bool
-	dataDir      string
-	opMu         sync.RWMutex
+	vault              *vault.Vault
+	testMode           bool
+	auth               authentication
+	git                *gitsync.Service
+	publications       *publication.Store
+	events             *events.Dispatcher
+	searchIndex        publicSearchIndex
+	themeCache         themeCache
+	updates            *updater.Checker
+	installMu          sync.Mutex
+	installing         bool
+	dataDir            string
+	opMu               sync.RWMutex
+	pluginMu           sync.Mutex
+	pluginClients      map[string]*pluginClientHandle
+	pluginErrors       map[string]string
+	pluginEvents       *pluginEventWorker
+	pluginRenderBudget time.Duration
+	widgetErrors       map[string]string
 }
 
 // Authentication and public copies are independent of a mounted vault so
 // the operator can still sign in and repair a missing checkout.
 func newApp(c *config.Config, data string) *App {
-	return &App{
-		dataDir: data,
-		updates: updater.NewChecker(""),
-		auth:    authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
+	app := &App{
+		dataDir:            data,
+		events:             events.NewDispatcher(),
+		updates:            updater.NewChecker(""),
+		pluginClients:      map[string]*pluginClientHandle{},
+		pluginErrors:       map[string]string{},
+		pluginRenderBudget: defaultPluginRenderBudget,
+		widgetErrors:       map[string]string{},
+		auth:               authentication{passwordHash: c.PasswordHash, secure: c.SecureCookie, sessions: make(map[[32]byte]time.Time)},
 	}
+	app.startPluginEvents()
+	return app
 }
 
 func (a *App) openVault(c *config.Config) error {
@@ -74,6 +91,8 @@ func (a *App) openVault(c *config.Config) error {
 func (a *App) Close() error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	a.stopPluginEvents()
+	a.closePluginClients()
 	if a.vault == nil {
 		return nil
 	}
@@ -105,6 +124,14 @@ func (a *App) Handler() http.Handler {
 	private.HandleFunc("POST /api/import/typecho/apply", a.applyTypechoImport)
 	private.HandleFunc("GET /api/blog", a.blogSettings)
 	private.HandleFunc("POST /api/blog", a.saveBlogSettings)
+	private.HandleFunc("GET /api/site-media", a.listSiteMedia)
+	private.HandleFunc("POST /api/site-media", a.uploadSiteMedia)
+	private.HandleFunc("GET /api/menus", a.menuSettings)
+	private.HandleFunc("PUT /api/menus", a.menuSettings)
+	private.HandleFunc("GET /api/widgets", a.widgetSettings)
+	private.HandleFunc("PUT /api/widgets", a.widgetSettings)
+	private.HandleFunc("GET /api/plugins", a.pluginSettings)
+	private.HandleFunc("PUT /api/plugins/{id}", a.pluginSettings)
 	private.HandleFunc("GET /api/themes", a.themeStatus)
 	private.HandleFunc("POST /api/themes", a.activateTheme)
 	private.HandleFunc("GET /api/themes/{id}/settings", a.themeSettings)
@@ -156,7 +183,7 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/settings", a.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.static(w, r, "settings.html")
 	})))
-	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
+	for _, file := range []string{"settings.js", "settings.css", "blog-model.mjs", "theme-settings.mjs", "widgets.mjs", "plugins.mjs", "menus.mjs", "site-media.mjs", "pages.js", "editor.js", "editor-model.mjs"} {
 		mux.HandleFunc("GET /admin/"+file, func(w http.ResponseWriter, r *http.Request) {
 			if !a.authenticated(r) {
 				fail(w, http.StatusUnauthorized, "请先登录后台")
@@ -166,6 +193,9 @@ func (a *App) settingsRoutes(mux *http.ServeMux) {
 		})
 	}
 }
+
+// Installed themes and the workbench use the same browser policy.
+const siteCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 func protect(next http.Handler) http.Handler {
 	crossOrigin := http.NewCrossOriginProtection()
@@ -183,7 +213,7 @@ func protect(next http.Handler) http.Handler {
 		// The public blog injects one <style> block carrying the saved accent, so
 		// style-src has to allow inline stylesheets. Scripts stay restricted to
 		// 'self' and no script nonce or 'unsafe-inline' is granted.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", siteCSP)
 		protected.ServeHTTP(w, r)
 	})
 }
@@ -222,9 +252,11 @@ func (a *App) gitAction(w http.ResponseWriter, r *http.Request, push bool) {
 	var warning string
 	if !st.CanWrite {
 		warning = "Git 操作已完成，但未确认工作区与远端一致，未更新公开副本：" + st.Message
-	} else if err := a.updatePublications(r.Context(), st.Head, nil); err != nil {
+	} else if changes, err := a.updatePublications(r.Context(), st.Head, nil); err != nil {
 		log.Printf("refresh publications after sync: %v", err)
 		warning = "Git 同步已完成，公开副本更新失败，请重试更新公开副本"
+	} else {
+		a.emitArticleChanges(changes)
 	}
 	respond(w, struct {
 		gitsync.Status
@@ -437,7 +469,7 @@ func (a *App) saveNote(w http.ResponseWriter, r *http.Request) {
 		head, note = result.GitHead, result.SavedNote
 	}
 	if note != nil {
-		if err := a.updatePublications(r.Context(), head, note); err != nil {
+		if changes, err := a.updatePublications(r.Context(), head, note); err != nil {
 			log.Printf("refresh publications after save: %v", err)
 			warning := "笔记已保存，公开副本更新失败，请重试更新公开副本"
 			if result, ok := saved.(*gitsync.Result); ok {
@@ -448,6 +480,8 @@ func (a *App) saveNote(w http.ResponseWriter, r *http.Request) {
 					Warning string `json:"warning"`
 				}{saved.(*vault.SavedNote), warning}
 			}
+		} else {
+			a.emitArticleChanges(changes)
 		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

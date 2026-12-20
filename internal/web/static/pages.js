@@ -1,3 +1,4 @@
+import { contentInput } from "./theme-settings.mjs";
 import { NoteEditor } from "./editor.js";
 import { uniqueSlug, validatePage } from "./blog-model.mjs";
 
@@ -6,7 +7,20 @@ export function initPages({ request, toast, profileReady }) {
   const $ = (id) => document.getElementById(id);
   const endpoint = "/admin/api/pages";
   let catalog, opening = false, deleting = false, loading, blogVisible = false;
-  let saved;
+  let saved, fieldTheme, fieldValues, fieldBaseline;
+  const fieldsBox = $("page-fields");
+  function showFields(page) {
+    const fields = [...(catalog?.pageFields || []), ...(findTemplate(page.template)?.fields || [])];
+    if (page.fieldTheme && page.fieldTheme !== catalog?.fieldTheme) throw new Error("主题已变更，请重新打开页面");
+    fieldTheme = fields.length ? catalog.fieldTheme : "";
+    fieldValues = Object.fromEntries(fields.map(f => [f.id, page.fields?.[f.id] ?? f.default]));
+    fieldBaseline = JSON.stringify(fieldValues);
+    fieldsBox.hidden = !fields.length;
+    const el = (tag, className, text) => node(tag, text, className);
+    fieldsBox.replaceChildren(node("legend", "页面公开字段"), ...fields.map(f => contentInput(f, fieldValues, el, () => {
+      editor.status(); editor.schedulePreview();
+    })));
+  }
   const pathInput = $("editor-path");
   const titleInput = $("page-title");
   const listStatus = $("page-list-status");
@@ -20,6 +34,7 @@ export function initPages({ request, toast, profileReady }) {
   const findTemplate = (id) => templates().find(template => template.id === id);
   const input = (source) => ({
     slug: pathInput.value.trim(), title: titleInput.value.trim(), source,
+    ...(fieldTheme ? { fieldTheme, fields: fieldValues } : {}),
     ...(saved?.template ? { template: saved.template } : {}),
   });
   const editor = new NoteEditor({
@@ -27,8 +42,11 @@ export function initPages({ request, toast, profileReady }) {
     notes: () => catalog?.linkableNotes || [],
     page: {
       input,
-      dirtyMetadata: () => pathInput.value.trim() !== saved?.slug || titleInput.value.trim() !== saved?.title,
+      dirtyMetadata: () => pathInput.value.trim() !== saved?.slug || titleInput.value.trim() !== saved?.title || JSON.stringify(fieldValues) !== fieldBaseline,
       validate() {
+        if (fieldTheme) {
+          for (const input of fieldsBox.querySelectorAll("input, select, textarea")) if (!input.reportValidity()) return false;
+        }
         const invalid = validatePage(input(""));
         if (!invalid) return true;
         editor.status(invalid.error, "error");
@@ -40,6 +58,7 @@ export function initPages({ request, toast, profileReady }) {
     onChange: () => renderActions(),
     async onSaved(page) {
       saved = page;
+      showFields(page);
       titleInput.value = page.title;
       renderActions();
       editor.schedulePreview(0);
@@ -48,6 +67,7 @@ export function initPages({ request, toast, profileReady }) {
   });
 
   function renderActions() {
+    fieldsBox.disabled = editor.busy || deleting || !navigator.onLine;
     const exists = Boolean(saved?.url);
     $("page-editor-title").textContent = exists ? "编辑独立页面" : "新建独立页面";
     $("page-public-link").hidden = !exists;
@@ -146,6 +166,7 @@ export function initPages({ request, toast, profileReady }) {
   }
 
   function showEditor(value) {
+    showFields(value);
     saved = value;
     setChooser(false);
     $("standalone-pages").hidden = $("blog-form").hidden = true;

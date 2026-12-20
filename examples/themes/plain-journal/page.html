@@ -8,7 +8,7 @@
   {{template "journal-header" .}}
   <main class="journal-wrap" id="journal-content">
     <header class="journal-heading">
-      <h1>{{.Page.Title}}</h1>
+      <h1>{{.Page.Title}}</h1>{{with .Page.Fields.subtitle}}<p>{{.}}</p>{{end}}{{with .Page.Fields.banner}}<img class="feed-cover" src="{{.}}" alt="">{{end}}
       <p class="journal-meta"><span>更新于 <time datetime="{{isoDate .Page.UpdatedAt}}">{{date .Page.UpdatedAt}}</time></span></p>
     </header>
     {{template "journal-content" .}}

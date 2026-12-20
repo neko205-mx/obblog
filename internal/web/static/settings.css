@@ -39,6 +39,34 @@ code, pre { font-family: var(--mono); }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 20px; }
 #blog-template-select { max-width: 440px; }
 #blog-template-description { overflow-wrap: anywhere; }
+.preview-paths { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px 12px; margin-top: 14px; }
+.preview-paths label, .menu-toolbar label { margin: 0; }
+#blog-template-path-error { grid-column: 1 / -1; margin: 0; }
+#tab-menus.has-draft::after { content: " •"; color: var(--accent); }
+#settings-menus { overflow-wrap: anywhere; }
+#menus-editor { border: 0; margin: 0; padding: 0; }
+.menu-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin: 14px 0; }
+.menu-tree { list-style: none; margin: 0; padding: 0; }
+.menu-tree .menu-tree { margin-left: 12px; padding-left: 18px; border-left: 2px solid var(--border); }
+.menu-card { border: 1px solid var(--border); border-radius: 8px; background: var(--raised); padding: 12px; margin: 10px 0; }
+.menu-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.menu-actions strong { margin-right: auto; font: 600 13px var(--mono); color: var(--muted); }
+.menu-actions button { font-size: 13px; padding: 4px 10px; }
+.menu-inputs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, .55fr) minmax(0, 1.4fr); gap: 8px; }
+.menu-inputs > div { min-width: 0; align-self: center; }
+.menu-stale { color: var(--heading); display: block; margin: 6px 0 0; border-left: 3px solid #c9574f; padding-left: 8px; }
+#menu-bindings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr)); gap: 8px 16px; }
+#menu-bindings label { min-width: 0; margin: 0; }
+#menu-bindings select { margin-top: 6px; }
+@media (max-width: 720px) {
+  .menu-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .menu-toolbar label { grid-column: 1 / -1; }
+  .preview-paths, .menu-inputs { grid-template-columns: minmax(0, 1fr); }
+  .menu-tree .menu-tree { margin-left: 3px; padding-left: 8px; }
+  .menu-actions button { min-height: 36px; padding-inline: 7px; }
+  .menu-actions strong { flex-basis: 100%; }
+  .menu-card { padding: 9px; }
+}
 .publication-filters, .publication-toolbar, .publication-table-date-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px; }
 .publication-filters input { flex: 1 1 180px; width: auto; }
 .publication-filters select { flex: 1 1 110px; width: auto; max-width: 190px; }
@@ -72,6 +100,13 @@ code, pre { font-family: var(--mono); }
   .publication-filters select { max-width: none; }
 }
 .blog-template-actions a { display: inline-flex; align-items: center; min-height: 36px; white-space: nowrap; }
+#site-media { width: min(720px, 94vw); max-height: 85vh; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+#site-media::backdrop { background: #1119; }
+#media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
+#media-grid button { font-size: 12px; overflow-wrap: anywhere; padding: 8px; }
+#media-grid img { width: 100%; height: 96px; object-fit: contain; display: block; margin-bottom: 6px; }
+.media-input { display: flex; gap: 8px; flex-wrap: wrap; }
+.media-input input { flex: 1 1 180px; }
 #theme-settings { overflow-wrap: anywhere; }
 #theme-settings-fields, .theme-repeater { margin: 0; padding: 0; border: 0; }
 .theme-group { margin: 14px 0 0; padding: 4px 16px 12px; border: 1px solid var(--border); border-radius: 7px; }
@@ -223,3 +258,22 @@ code, pre { font-family: var(--mono); }
 .git-logs summary { cursor: pointer; overflow-wrap: anywhere; }
 .git-logs time { color: var(--muted); }
 .git-logs pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--raised); border-radius: 6px; }
+
+/* Site widgets share the theme settings field layout. */
+.widget-list { gap: 1rem; }
+.widget-card { border: 1px solid var(--line); border-radius: .5rem; padding: .85rem; display: grid; gap: .65rem; }
+.widget-card-bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.widget-actions { display: flex; gap: .4rem; flex-wrap: wrap; }
+.widget-add { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
+.widget-add select { max-width: 100%; }
+
+.plugin-card { border: 1px solid var(--line); border-radius: .5rem; padding: .9rem 1rem; display: grid; gap: .7rem; margin-block: 1rem; }
+.plugin-card-bar { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.plugin-card-bar h3 { margin: 0; }
+.plugin-card-bar .mode-badge { margin-left: auto; }
+.plugin-toggles, .plugin-secrets { border: 1px solid var(--line); border-radius: .45rem; padding: .6rem .8rem; display: grid; gap: .5rem; }
+.plugin-toggle, .plugin-clear-secret { display: flex; align-items: center; gap: .5rem; }
+.plugin-card .settings-error { margin: 0; }
+
+.plugin-controls { border: 0; padding: 0; margin: 0; display: grid; gap: .7rem; min-width: 0; }
+.plugin-controls:disabled { opacity: .75; }

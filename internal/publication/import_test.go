@@ -28,10 +28,10 @@ func TestTypechoIdentitySurvivesMoveAndWithdrawal(t *testing.T) {
 	// Moving the post or changing its YAML does not change its source identity.
 	const moved = "renamed.md"
 	writeMetadataNote(t, notes, moved, "---\ntypecho_id: 100\n---\n\n更新")
-	if err := s.Refresh(v, map[string]string{path: moved}, strings.Repeat("b", 40), nil); err != nil {
+	if _, err := s.RefreshWithChanges(v, map[string]string{path: moved}, strings.Repeat("b", 40), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Set(v, moved, false, nil, "", ""); err != nil {
+	if _, _, err := s.SetWithChanges(v, moved, false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(data, notes)

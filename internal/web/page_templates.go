@@ -1,12 +1,10 @@
 package web
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
-	"os"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -21,46 +19,59 @@ const (
 	friendLinksFormat = "friend-links"
 )
 
-// A template is a starter document plus an optional public layout fragment.
+// A template supplies a starter document and either a fragment or a full page.
 // Only values safe to copy into the page editor are serialized to clients.
 type pageTemplate struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-	Title       string `json:"title"`
-	Slug        string `json:"slug"`
-	Source      string `json:"source"`
-	Format      string `json:"format"`
-	fragment    string
-	style       string
+	Layout       string        `json:"layout"`
+	Fields       contentFields `json:"fields,omitempty"`
+	postsPerPage int
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	Description  string `json:"description"`
+	Title        string `json:"title"`
+	Slug         string `json:"slug"`
+	Source       string `json:"source"`
+	Format       string `json:"format"`
+	entry        string
+	style        string
 }
 
 type pageTemplateSpec struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-	Title       string `json:"title"`
-	Slug        string `json:"slug"`
-	Format      string `json:"format"`
-	Style       string `json:"style"`
+	Layout       string        `json:"layout"`
+	Fields       contentFields `json:"fields"`
+	PostsPerPage int           `json:"postsPerPage"`
+	ID           string        `json:"id"`
+	Label        string        `json:"label"`
+	Description  string        `json:"description"`
+	Title        string        `json:"title"`
+	Slug         string        `json:"slug"`
+	Format       string        `json:"format"`
+	Style        string        `json:"style"`
 }
 
 var friendsPageTemplate = pageTemplate{
-	ID: friendsTemplateID, Label: "友情链接", Description: "从 Markdown 链接生成带头像和简介的响应式卡片。",
+	ID: friendsTemplateID, Layout: "fragment", Label: "友情链接", Description: "从 Markdown 链接生成带头像和简介的响应式卡片。",
 	Title: "友情链接", Slug: "friends", Format: friendLinksFormat,
 	Source: "欢迎访问这些站点。\n\n- [示例博客](https://example.com/ \"这里填写一句简介\")\n- [另一站点](https://example.org/) — 简介写在链接后\n",
 }
 
-func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, tmpl *template.Template) ([]pageTemplate, error) {
-	if len(specs) > 16 {
-		return nil, errors.New("一个主题最多可注册 16 个页面模板")
-	}
+func declarePages(themeID string, specs []pageTemplateSpec, common contentFields) ([]pageTemplate, error) {
 	seen := map[string]bool{}
 	var result []pageTemplate
 	for _, spec := range specs {
 		item := pageTemplate{
+			Layout: spec.Layout, Fields: spec.Fields, postsPerPage: spec.PostsPerPage,
 			ID: themeID + "/" + spec.ID, Label: strings.TrimSpace(spec.Label), Description: strings.TrimSpace(spec.Description),
 			Title: strings.TrimSpace(spec.Title), Slug: spec.Slug, Format: spec.Format,
+		}
+		if item.Layout == "" {
+			item.Layout = "fragment"
+		}
+		if (item.Layout != "fragment" && item.Layout != "full") || item.postsPerPage < 0 || item.postsPerPage > maxPostLimit {
+			return nil, fmt.Errorf("页面模板 %q 的 layout 或 postsPerPage 无效", spec.ID)
+		}
+		if err := combineFields(common, item.Fields).validate(false); err != nil {
+			return nil, fmt.Errorf("页面模板 %q: %w", spec.ID, err)
 		}
 		if item.Title == "" {
 			item.Title = item.Label
@@ -81,34 +92,9 @@ func loadPageTemplates(root *os.Root, themeID string, specs []pageTemplateSpec, 
 			if !strings.EqualFold(path.Ext(spec.Style), ".css") || themeAssetType(spec.Style) == "" {
 				return nil, fmt.Errorf("页面模板 %q 的 style 必须是主题 assets 内的 CSS 文件", spec.ID)
 			}
-			file, err := openThemeFile(root, "assets/"+spec.Style)
-			if err != nil {
-				return nil, fmt.Errorf("页面模板 %q 的样式文件不可用", spec.ID)
-			}
-			file.Close()
-			item.style = "/theme-assets/" + themeID + "/" + spec.Style
+			item.style = spec.Style
 		}
-		base := "page-templates/" + spec.ID
-		item.fragment = base + ".html"
-		raw, err := readThemeFile(root, item.fragment, 128<<10)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tmpl.New(item.fragment).Parse(string(raw)); err != nil {
-			return nil, err
-		}
-		if _, err := root.Lstat(base + ".md"); err == nil {
-			source, err := readThemeFile(root, base+".md", 32<<10)
-			if err != nil {
-				return nil, err
-			}
-			if !utf8.Valid(source) {
-				return nil, fmt.Errorf("%s.md 必须是 UTF-8", base)
-			}
-			item.Source = string(source)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("无法读取 %s.md", base)
-		}
+		item.entry = "page-templates/" + spec.ID + ".html"
 		seen[item.ID] = true
 		result = append(result, item)
 	}
@@ -127,60 +113,110 @@ func (t publicTheme) pageTemplate(id string) (pageTemplate, bool) {
 	return pageTemplate{}, false
 }
 
-func (t publicTheme) pageTemplateCatalog() []pageTemplate {
-	return append([]pageTemplate{friendsPageTemplate}, t.pageTemplates...)
+// Starters are editor data. Do not open them when rendering a published page.
+func (a *App) pageTemplateCatalog(t publicTheme) ([]pageTemplate, error) {
+	entries := append([]pageTemplate{friendsPageTemplate}, t.pageTemplates...)
+	if len(t.pageTemplates) == 0 {
+		return entries, nil
+	}
+	root, err := a.openTheme(t.info.ID)
+	if err != nil {
+		return entries, err
+	}
+	defer root.Close()
+	var warning error
+	for i := 1; i < len(entries); i++ {
+		item := &entries[i]
+		if item.style != "" {
+			f, err := openThemeFile(root, "assets/"+item.style)
+			if err != nil {
+				warning = fmt.Errorf("页面模板 %s 的样式文件不可用", item.ID)
+			} else {
+				f.Close()
+			}
+		}
+		name := strings.TrimSuffix(item.entry, ".html") + ".md"
+		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		raw, err := readThemeFile(root, name, 32<<10)
+		if err != nil || !utf8.Valid(raw) {
+			warning = fmt.Errorf("无法读取 %s 的 UTF-8 初稿（最多 32 KiB）", name)
+			continue
+		}
+		item.Source = string(raw)
+	}
+	return entries, warning
 }
 
-func (a *App) acceptsPageTemplate(id string) bool {
+func (t publicTheme) acceptsPageTemplate(id string) bool {
 	if id == "" || id == friendsTemplateID {
 		return true
 	}
 	if !publication.ValidPageTemplate(id) {
 		return false
 	}
-	_, ok := a.effectivePublicTheme().pageTemplate(id)
+	_, ok := t.pageTemplate(id)
 	return ok
 }
 
-func (t publicTheme) executePageFragment(item pageTemplate, data themeData) (template.HTML, error) {
-	// The editor can preview a fragment without executing the outer page.
-	data.Options = t.options
-	var body bytes.Buffer
-	if err := t.tmpl.ExecuteTemplate(&body, item.fragment, data); err != nil {
-		return "", err
-	}
-	if len(bytes.TrimSpace(body.Bytes())) == 0 {
-		return "", errors.New("页面模板输出为空")
-	}
-	return template.HTML(body.String()), nil
+func combineFields(common, local contentFields) contentFields {
+	return append(append(contentFields(nil), common...), local...)
 }
 
-func pageThemeData(blog *publication.Blog, page publication.BlogPage, rendered *markdown.Result) themeData {
+func (t publicTheme) fieldsFor(id string) contentFields {
+	if item, ok := t.pageTemplate(id); ok && len(item.Fields) > 0 {
+		return combineFields(t.pageFields, item.Fields)
+	}
+	return t.pageFields
+}
+
+// A declared feed is a bounded chronological query, not a new public route.
+func (q *PublicQuery) populatePage(data *themeData, item pageTemplate, raw string) error {
+	if item.postsPerPage == 0 {
+		if raw != "" {
+			return errors.New("此独立页不支持分页")
+		}
+		return nil
+	}
+	f, err := parsePostQuery(raw, "page")
+	if err != nil {
+		return err
+	}
+	f.Limit = item.postsPerPage
+	f.recent = true
+	result, err := q.templateList(f)
+	if err != nil {
+		return err
+	}
+	data.Posts = result.Items
+	// Only the page number belongs in the link; page size is a template setting.
+	data.Pagination = result.pagination
+	advance := func(n int) string { return (postQuery{}).link(data.Page.URL, n) }
+	if data.Pagination.PrevURL != "" {
+		data.Pagination.PrevURL = advance(f.Page - 1)
+	}
+	if data.Pagination.NextURL != "" {
+		data.Pagination.NextURL = advance(f.Page + 1)
+	}
+	return nil
+}
+
+func (t publicTheme) pageThemeData(blog *publication.Blog, page publication.BlogPage, rendered *markdown.Result) themeData {
 	data := newThemeData(blog)
-	data.Page = &themePage{Title: page.Title, URL: publication.PageURL(page.Slug), UpdatedAt: page.UpdatedAt, Template: page.Template}
+	projected := t.publicPage(&page)
+	data.Page = &projected
 	data.Content, data.Headings, data.FriendLinks = template.HTML(rendered.HTML), rendered.Headings, rendered.FriendLinks
 	return data
 }
 
-func templateStyleLinks(item pageTemplate) template.HTML {
+func (t publicTheme) templateStyleLinks(item pageTemplate) template.HTML {
 	var links strings.Builder
 	if item.Format == friendLinksFormat {
 		links.WriteString(`<link rel="stylesheet" href="/page-templates.css">`)
 	}
 	if item.style != "" {
-		links.WriteString(`<link rel="stylesheet" href="` + template.HTMLEscapeString(item.style) + `">`)
+		links.WriteString(`<link rel="stylesheet" href="` + template.HTMLEscapeString("/theme-assets/"+t.info.ID+"/"+item.style) + `">`)
 	}
 	return template.HTML(links.String())
-}
-
-// Theme fragments are trusted only on public responses with their restrictive
-// CSP. In the admin the same fragment is rendered in an opaque sandboxed frame.
-func themeFragmentPreview(item pageTemplate, content template.HTML) string {
-	return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-		// srcdoc has an opaque origin under sandbox, so a new 'self' in the
-		// meta policy would block even our styles. The embedding page's CSP
-		// is inherited and still limits these requests to its allowed origins.
-		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src http: https: 'unsafe-inline'; img-src http: https:; font-src http: https:; form-action 'none'; base-uri 'none'">` +
-		`<link rel="stylesheet" href="/admin/palette.css"><style>body{margin:0;padding:10px;background:var(--bg);color:var(--text);font:15px/1.65 var(--sans);overflow-wrap:anywhere}a{color:var(--accent)}</style>` +
-		string(templateStyleLinks(item)) + `<main>` + string(content) + `</main></html>`
 }

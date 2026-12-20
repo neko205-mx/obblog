@@ -56,11 +56,12 @@ func (a *App) batchPublications(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	changed, err := a.publications.SetPublishedBatch(a.vault, input.Paths, *input.Enabled)
+	changed, changes, err := a.publications.SetPublishedBatchWithChanges(a.vault, input.Paths, *input.Enabled)
 	if err != nil {
 		publicationManagementError(w, err)
 		return
 	}
+	a.emitArticleChanges(changes)
 	respond(w, map[string]int{"changed": changed})
 }
 
@@ -76,15 +77,19 @@ func (a *App) changePublicationDate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "笔记路径或发布时间无效")
 		return
 	}
-	article, err := a.publications.SetPublishedDate(input.Path, input.PublishedAt)
+	article, changes, err := a.publications.SetPublishedDateWithChanges(input.Path, input.PublishedAt)
 	if err != nil {
 		publicationManagementError(w, err)
 		return
 	}
+	a.emitArticleChanges(changes)
 	respond(w, publicationStatus(article))
 }
 
 func publicationManagementError(w http.ResponseWriter, err error) {
+	if failPublicMetadata(w, err) {
+		return
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		fail(w, 404, "文章记录或源笔记不存在")
 		return

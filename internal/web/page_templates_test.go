@@ -19,13 +19,13 @@ func TestBuiltInFriendLinksTemplate(t *testing.T) {
 	}
 	source := "## 朋友\n\n- [A blog](https://example.org/ \"可选简介\") ![头像](https://example.org/avatar.png)\n\n正文不变。"
 	input := map[string]string{"slug": "friends", "title": "友情链接", "source": source, "template": friendsTemplateID}
-	preview := decodePageResponse[struct{ HTML, SandboxHTML, TemplateWarning string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
+	preview := decodePageResponse[struct{ HTML, PreviewHTML, TemplateWarning string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
 	for _, token := range []string{"friend-link-grid", "friend-link-card", "可选简介", "https://example.org/avatar.png", "正文不变。"} {
 		if !strings.Contains(preview.HTML, token) {
 			t.Fatalf("preview missing %s: %s", token, preview.HTML)
 		}
 	}
-	if preview.SandboxHTML != "" || preview.TemplateWarning != "" {
+	if preview.PreviewHTML != "" || preview.TemplateWarning != "" {
 		t.Fatal("built-in safe preview should render directly")
 	}
 	if w := publicGet(a, "/pages/friends"); w.Code != 404 {
@@ -71,20 +71,20 @@ func TestThemePageTemplatePreviewAndFallback(t *testing.T) {
 		t.Fatalf("theme starter missing: %+v", list)
 	}
 	input := map[string]string{"slug": "about", "title": "关于我", "source": "## 自我介绍\n\n这里是简介。", "template": list.Templates[1].ID}
-	preview := decodePageResponse[struct{ HTML, SandboxHTML, TemplateWarning string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
-	if !strings.Contains(preview.SandboxHTML, `class="journal-profile"`) || !strings.Contains(preview.SandboxHTML, `/theme-assets/plain-journal/profile.css`) || strings.Contains(preview.HTML, `class="journal-profile"`) {
+	preview := decodePageResponse[struct{ HTML, PreviewHTML, TemplateWarning string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
+	if !strings.Contains(preview.PreviewHTML, `class="journal-profile"`) || !strings.Contains(preview.PreviewHTML, `/theme-assets/plain-journal/profile.css`) || strings.Contains(preview.HTML, `class="journal-profile"`) {
 		t.Fatalf("theme markup not separated from admin preview: %+v", preview)
 	}
 	created := decodePageResponse[pageDetail](t, editRequest(h, "POST", pagesAPI, input), 201)
 	public := publicGet(a, created.URL)
-	if public.Code != 200 || !strings.Contains(public.Body.String(), `class="journal-profile"`) || public.Header().Get("Content-Security-Policy") != externalThemeCSP {
+	if public.Code != 200 || !strings.Contains(public.Body.String(), `class="journal-profile"`) || public.Header().Get("Content-Security-Policy") != siteCSP {
 		t.Fatalf("custom page missing or has wrong policy: %d %s", public.Code, public.Body.String())
 	}
 	if w := editRequest(h, "POST", "/admin/api/themes", map[string]string{"id": defaultPublicTheme}); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	preview = decodePageResponse[struct{ HTML, SandboxHTML, TemplateWarning string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
-	if preview.SandboxHTML != "" || preview.TemplateWarning == "" || !strings.Contains(preview.HTML, "这里是简介。") {
+	preview = decodePageResponse[struct{ HTML, PreviewHTML, TemplateWarning string }](t, editRequest(h, "POST", pagesAPI+"/preview", input), 200)
+	if preview.PreviewHTML != "" || preview.TemplateWarning == "" || !strings.Contains(preview.HTML, "这里是简介。") {
 		t.Fatalf("expected ordinary Markdown fallback: %+v", preview)
 	}
 	if w := publicGet(a, created.URL); w.Code != 200 || strings.Contains(w.Body.String(), "journal-profile") || !strings.Contains(w.Body.String(), preview.HTML) {

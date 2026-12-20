@@ -3,9 +3,14 @@ package vault
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io/fs"
 	"net/http"
 	"os"
@@ -22,6 +27,29 @@ var (
 	ErrInvalidImage  = errors.New("unsupported image")
 	ErrImageTooLarge = errors.New("image exceeds 20 MiB")
 )
+
+// BitmapExtension accepts only raster formats for public covers and site assets.
+func BitmapExtension(data []byte) string {
+	ext := imageExtension(data)
+	switch ext {
+	case ".png", ".jpg", ".gif":
+		config, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || config.Width < 1 || config.Height < 1 {
+			return ""
+		}
+	case ".webp":
+		if len(data) < 20 || uint64(binary.LittleEndian.Uint32(data[4:8]))+8 > uint64(len(data)) {
+			return ""
+		}
+	case ".avif":
+		if n := binary.BigEndian.Uint32(data[:4]); n < 16 || uint64(n) >= uint64(len(data)) {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return ext
+}
 
 func imageExtension(data []byte) string {
 	switch http.DetectContentType(data) {

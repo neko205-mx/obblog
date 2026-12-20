@@ -18,6 +18,9 @@
     <p id="settings-notice" class="settings-error" role="alert" hidden></p>
     <nav class="settings-tabs" aria-label="设置分区" role="tablist">
       <a id="tab-appearance" href="?tab=appearance" role="tab" aria-controls="settings-appearance" aria-selected="true">外观</a>
+      <a id="tab-widgets" href="?tab=widgets" role="tab" aria-controls="settings-widgets" aria-selected="false" tabindex="-1">小工具</a>
+      <a id="tab-plugins" href="?tab=plugins" role="tab" aria-controls="settings-plugins" aria-selected="false" tabindex="-1">插件</a>
+      <a id="tab-menus" href="?tab=menus" role="tab" aria-controls="settings-menus" aria-selected="false" tabindex="-1">导航菜单</a>
       <a id="tab-general" href="?tab=general" role="tab" aria-controls="settings-general" aria-selected="false" tabindex="-1">常规</a>
       <a id="tab-blog" href="?tab=blog" role="tab" aria-controls="settings-blog" aria-selected="false" tabindex="-1">博客</a>
       <a id="tab-git" href="?tab=git" role="tab" aria-controls="settings-git" aria-selected="false" tabindex="-1">Git 管理</a>
@@ -44,7 +47,7 @@
       </div>
       <p id="appearance-error" class="settings-error" role="alert" hidden></p>
       <section class="settings-section" aria-labelledby="blog-template-title">
-        <div class="section-heading"><h3 id="blog-template-title">博客主题</h3></div>
+        <div class="section-heading"><h3 id="blog-template-title">博客主题</h3><button id="site-media-open" type="button">站点图片</button></div>
         <p id="blog-template-status" role="status">读取中…</p>
         <label for="blog-template-select">主题</label>
         <select id="blog-template-select" aria-describedby="blog-template-description" disabled></select>
@@ -58,6 +61,13 @@
           <button type="button" id="blog-template-settings" aria-expanded="false" aria-controls="theme-settings" hidden>主题设置</button>
           <button type="button" id="blog-template-enable" class="save-button" disabled>启用主题</button>
           <button type="button" id="blog-template-retry" hidden>重新读取</button>
+        </div>
+        <div id="blog-template-more" class="preview-paths" hidden>
+          <label for="blog-template-view">更多预览</label>
+          <select id="blog-template-view"></select>
+          <input id="blog-template-path" aria-label="预览站内路径" autocomplete="off" spellcheck="false" placeholder="/archives?page=2" aria-describedby="blog-template-path-error">
+          <a id="blog-template-preview-path" target="_blank" rel="noopener noreferrer">预览路径 ↗</a>
+          <p id="blog-template-path-error" class="field-note" role="alert" hidden></p>
         </div>
         <section id="theme-settings" class="settings-section" aria-labelledby="theme-settings-title" hidden>
           <div class="section-heading">
@@ -81,6 +91,74 @@
           <div id="theme-settings-output"></div>
         </section>
       </section>
+    </section>
+    <section class="settings-panel" id="settings-widgets" role="tabpanel" aria-labelledby="tab-widgets" hidden>
+      <div class="section-heading">
+        <h2>小工具</h2>
+        <span id="widgets-state" class="mode-badge" role="status"></span>
+      </div>
+      <p id="widgets-theme" class="field-note" role="status"></p>
+      <p class="field-note">区域由当前主题声明，组件顺序和设置属于站点。<span id="widget-limits"></span></p>
+      <p id="widgets-warnings" class="field-note" role="status" hidden></p>
+      <p id="widgets-empty" class="field-note" hidden>当前主题没有声明小工具区域。安装或启用提供侧栏、文章底部等区域的主题后，可在这里组合组件。</p>
+      <div id="widgets-areas"></div>
+      <p id="widgets-error" class="settings-error" role="alert" hidden></p>
+      <div class="settings-actions">
+        <button type="button" id="widgets-save" class="save-button" disabled>保存所有小工具</button>
+        <button type="button" id="widgets-reload">重新读取</button>
+      </div>
+    </section>
+    <section class="settings-panel" id="settings-plugins" role="tabpanel" aria-labelledby="tab-plugins" hidden>
+      <div class="section-heading">
+        <h2>插件</h2>
+        <span id="plugins-state" class="mode-badge" role="status"></span>
+      </div>
+      <p class="field-note">将插件目录手动放入数据目录的 plugins/ 下，再在这里授权并启用。主题只能声明插件依赖，不会自动安装或启动插件。停用会停止进程，但保留配置、密钥和数据。</p>
+      <p id="plugins-empty" class="field-note" hidden>尚未安装插件。安装后点击重新读取。</p>
+      <p id="plugins-events" class="field-note" hidden></p>
+      <div id="plugins-list"></div>
+      <p id="plugins-error" class="settings-error" role="alert" hidden></p>
+      <div class="settings-actions">
+        <button type="button" id="plugins-reload">重新读取</button>
+      </div>
+    </section>
+    <section class="settings-panel" id="settings-menus" role="tabpanel" aria-labelledby="tab-menus" hidden>
+      <div class="section-heading">
+        <h2>导航菜单</h2>
+        <span id="menus-state" class="mode-badge" role="status"></span>
+      </div>
+      <p class="field-note">菜单由站点保存，切换主题后仍可使用。<span id="menu-limits"></span></p>
+      <fieldset id="menus-editor" aria-label="编辑站点菜单" hidden>
+        <div class="menu-toolbar">
+          <label for="menus-select">编辑菜单</label>
+          <select id="menus-select"></select>
+          <button type="button" id="menus-new">新建菜单</button>
+        </div>
+        <p id="menus-empty" class="field-note">还没有菜单。新建后添加链接，再绑定到主题位置。</p>
+        <div id="menu-details" hidden>
+          <div class="menu-toolbar">
+            <label for="menu-name">菜单名称</label>
+            <input id="menu-name" autocomplete="off" maxlength="120" required>
+            <button type="button" id="menu-remove">删除菜单</button>
+          </div>
+          <section class="settings-section" aria-labelledby="menu-items-title">
+            <div class="section-heading"><h3 id="menu-items-title">菜单项</h3><span id="menu-count" class="field-note"></span></div>
+            <p class="field-note">缩进到上一项下，或提升到父项后。移动时包含所有子项；标题和菜单名最多 120 字节。</p>
+            <p id="menu-empty" class="field-note">当前菜单还没有链接。</p>
+            <div id="menu-items"></div>
+            <button type="button" id="menu-add-item">添加菜单项</button>
+          </section>
+        </div>
+        <section class="settings-section" aria-labelledby="menu-bindings-title">
+          <div class="section-heading"><h3 id="menu-bindings-title">位置绑定</h3><span>生效主题：<code id="menus-theme"></code></span></div>
+          <div id="menu-bindings"></div>
+        </section>
+      </fieldset>
+      <p class="settings-error" id="menus-error" role="alert" hidden></p>
+      <div class="settings-actions">
+        <button type="button" id="menus-save" class="save-button" disabled>保存所有菜单与绑定</button>
+        <button type="button" id="menus-reload">重新读取</button>
+      </div>
     </section>
     <section class="settings-panel" id="settings-general" role="tabpanel" aria-labelledby="tab-general" hidden>
       <div class="section-heading"><h2>常规</h2><span id="prefs-state" class="mode-badge" role="status"></span></div>
@@ -121,6 +199,7 @@
           <div><label for="page-title">页面标题</label><input id="page-title" maxlength="120" autocomplete="off" required></div>
           <div><label for="editor-path">短地址</label><div class="page-path"><code>/pages/</code><input id="editor-path" maxlength="64" autocomplete="off" spellcheck="false" required></div></div>
         </div>
+        <fieldset id="page-fields" class="theme-group" hidden></fieldset>
         <div class="page-editor-meta"><span id="editor-status" role="status"></span><span id="page-template-marker" class="page-template-marker" hidden></span><span id="editor-character-count"></span><span>Ctrl / ⌘ S 保存</span></div>
         <div id="editor-conflict" class="settings-error" hidden><p>版本冲突</p><div class="page-editor-actions"><button type="button" id="copy-draft">复制草稿</button><button type="button" id="show-server-note">查看服务器版本</button></div><pre id="server-version" aria-label="服务器当前版本，只读" hidden></pre></div>
         <div class="page-editor-columns">
@@ -324,5 +403,13 @@
     </section>
   </main>
 
+  <dialog id="site-media" aria-labelledby="media-title">
+    <form method="dialog" class="section-heading"><h3 id="media-title">站点公开图片</h3><button>关闭</button></form>
+    <p class="field-note">上传后立即公开，独立于知识库和主题。仅支持 PNG、JPEG、GIF、WebP、AVIF，最大 20 MiB。文章封面可复制地址填写到 publicFields.cover。</p>
+    <div class="media-input"><input type="file" id="media-file" aria-label="选择本地图片" accept="image/png,image/jpeg,image/gif,image/webp,image/avif"><button type="button" id="media-upload">上传并公开</button></div>
+    <p id="media-status" role="status"></p>
+    <input id="media-selected" aria-label="站点图片公开地址" readonly hidden>
+    <div id="media-grid"></div>
+  </dialog>
 </body>
 </html>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"{{.ThemeAttr}}>
+<head><title>{{.Archive.Title}} · {{.Site.Title}}</title>{{template "paper-head" .}}</head>
+<body class="paper-notes" id="top">
+  {{template "paper-header" .}}
+  <main id="content" class="paper-wrap paper-feed">
+    <header><h1>{{.Archive.Title}}</h1><p class="paper-meta">匹配 {{.Pagination.Total}} 篇 · <a href="{{.Site.ArchiveURL}}">返回归档</a></p></header>
+    {{range .Posts}}<article class="paper-card paper-entry">
+      <h2><a href="{{.URL}}">{{.Title}}</a></h2>
+      {{with .Excerpt}}<p>{{.}}</p>{{end}}
+      {{template "paper-post-meta" .}}
+    </article>{{else}}<p>未找到匹配的文章。</p>{{end}}
+    {{template "paper-pagination" .Pagination}}
+  </main>
+  {{template "paper-footer" .}}
+</body>
+</html>

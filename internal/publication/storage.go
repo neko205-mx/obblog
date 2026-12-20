@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"obblog/internal/markdown"
 	"obblog/internal/vault"
 )
 
@@ -143,7 +144,7 @@ func (state *diskState) validate() error {
 	}
 	imports := map[origin]bool{}
 	for name, a := range state.Articles {
-		if a == nil || a.Path != name || !vault.ValidPath(name) || vault.Kind(name) != "note" || !validID(a.ID) || ids[a.ID] || a.Title == "" || a.PublishedAt.IsZero() || a.UpdatedAt.IsZero() || len(a.Source) > vault.MaxNoteSize || a.Assets == nil || a.References == nil {
+		if a == nil || !validArticleFields(a) || a.Path != name || !vault.ValidPath(name) || vault.Kind(name) != "note" || !validID(a.ID) || ids[a.ID] || a.Title == "" || a.PublishedAt.IsZero() || a.UpdatedAt.IsZero() || len(a.Source) > vault.MaxNoteSize || a.Assets == nil || a.References == nil {
 			return errors.New("无效的文章发布记录")
 		}
 		ids[a.ID] = true
@@ -175,6 +176,9 @@ func (b *Blog) validate() error {
 	if err != nil || metadata != b.BlogMetadata || !templateThemeID.MatchString(b.PublicTheme) {
 		return ErrInvalidBlogMetadata
 	}
+	if err := b.validateMenus(); err != nil {
+		return err
+	}
 	if b.Pages == nil || len(b.Pages) > PageLimit {
 		return ErrInvalidPage
 	}
@@ -184,7 +188,12 @@ func (b *Blog) validate() error {
 			return ErrInvalidPage
 		}
 		input := PageInput{Slug: p.Slug, Title: p.Title, Source: p.Source, Template: p.Template}
-		if clean, err := validatePage(input); err != nil || clean != input {
+		for theme, fields := range p.ThemeFields {
+			if !templateThemeID.MatchString(theme) || fields == nil || !markdown.ValidContentFields(fields) {
+				return ErrInvalidPage
+			}
+		}
+		if clean, err := validatePage(input); err != nil || clean.Title != input.Title || clean.Slug != input.Slug {
 			return ErrInvalidPage
 		}
 		seen[p.Slug] = true
@@ -194,10 +203,12 @@ func (b *Blog) validate() error {
 
 // Writers hold the store lock and swap their in-memory state only on success.
 func (s *Store) writeState(name string, state any) error {
-	if err := os.MkdirAll(s.dir, 0700); err != nil {
+	target := filepath.Join(s.dir, name)
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(s.dir, "."+name+"-*")
+	f, err := os.CreateTemp(dir, "."+filepath.Base(name)+"-*")
 	if err != nil {
 		return err
 	}
@@ -212,5 +223,5 @@ func (s *Store) writeState(name string, state any) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(s.dir, name))
+	return os.Rename(f.Name(), target)
 }

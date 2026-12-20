@@ -1,3 +1,8 @@
+{{define "menu-items"}}{{range .}}
+  {{if .Children}}<details class="nav-branch"><summary>{{.Title}}</summary><div>
+    <a href="{{.URL}}">{{.Title}}</a>{{template "menu-items" .Children}}
+  </div></details>{{else}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
+{{end}}{{end}}
 {{define "journal-head"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,8 +16,8 @@
   <div class="journal-wrap journal-bar">
     <a class="journal-name" href="/">{{.Site.Title}}</a>
     <nav class="journal-nav" aria-label="站点导航">
-      {{range .Site.Navigation}}<a href="{{.URL}}">{{.Title}}</a>{{end}}
-      <a href="{{.Site.ArchiveURL}}">归档</a>
+      {{template "menu-items" .Menus.primary}}
+      {{if not .PrimaryBound}}<a href="{{.Site.ArchiveURL}}">归档</a>{{end}}
     </nav>
   </div>
 </header>
@@ -35,6 +40,24 @@
 {{define "journal-footer"}}
 <footer class="journal-wrap journal-footer">
   <span>{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</span>
+  {{with .Menus.footer}}<nav class="journal-nav" aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}
   <a href="#journal-top">回到顶部 ↑</a>
 </footer>
 {{end}}
+
+{{define "journal-widgets"}}{{range .}}{{$widget := .}}
+<section class="journal-widget journal-widget-{{.Type}}">
+  {{with .Title}}<h2>{{.}}</h2>{{end}}
+  {{if eq .Type "author"}}{{with .Author}}<div class="journal-widget-author">
+    {{with .AvatarURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+    {{with .Name}}<strong>{{.}}</strong>{{end}}
+    {{with .Bio}}<div class="journal-widget-bio">{{.}}</div>{{end}}
+    {{with .URL}}<a href="{{.}}">了解更多 →</a>{{end}}
+  </div>{{end}}
+  {{else if eq .Type "recent-posts"}}<ul>{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a>{{if $widget.ShowDate}}<time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "tag-cloud"}}<ul class="journal-widget-terms">{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "categories"}}<ul class="journal-widget-terms">{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if .Cards}}<ul class="journal-widget-cards">{{range .Cards}}<li>{{with .Image}}<img src="{{.}}" alt="" loading="lazy">{{end}}{{if .URL}}<a href="{{.}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}{{with .Meta}}<small>{{.}}</small>{{end}}</li>{{end}}</ul>
+  {{end}}
+</section>
+{{end}}{{end}}

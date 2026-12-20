@@ -6,7 +6,22 @@
 {{define "header"}}
 <header class="site-header"><a class="site-mark" href="/" aria-label="{{.Site.Title}}首页">{{with .Options.logo}}<img class="site-logo" src="{{.}}" alt="">{{end}}{{.Site.Title}}<span class="mark-dot"></span></a><nav aria-label="站点导航">{{template "menu-items" .Menus.primary}}{{if not .PrimaryBound}}<a href="/">文章</a><a href="/archives"{{if .Archive}} aria-current="page"{{end}}>归档</a><a href="/admin/">后台</a>{{end}}</nav></header>
 {{end}}
-{{define "footer"}}<footer class="site-footer"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a>{{with index .Menus "footer"}}<nav aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}<a href="#top">回到顶部 ↑</a></footer>{{end}}
+{{define "widget-list"}}{{range .}}{{$widget := .}}
+<section class="site-widget site-widget-{{.Type}}">
+  {{with .Title}}<h2>{{.}}</h2>{{end}}
+  {{if eq .Type "author"}}{{with .Author}}<div class="site-widget-author">
+    {{with .AvatarURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+    {{with .Name}}<strong>{{.}}</strong>{{end}}
+    {{with .Bio}}<div class="site-widget-bio">{{.}}</div>{{end}}
+    {{with .URL}}<a href="{{.}}">了解更多 →</a>{{end}}
+  </div>{{end}}
+  {{else if eq .Type "recent-posts"}}<ul class="site-widget-list">{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a>{{if $widget.ShowDate}}<time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "tag-cloud"}}<ul class="site-widget-terms">{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}}<small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "categories"}}<ul class="site-widget-terms">{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}}<small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{end}}
+</section>
+{{end}}{{end}}
+{{define "footer"}}<footer class="site-footer">{{with index .Widgets "footer"}}<section class="site-widgets site-widgets-footer" aria-label="页脚小工具">{{template "widget-list" .}}</section>{{end}}<div class="site-footer-bar"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a>{{with index .Menus "footer"}}<nav aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}<a href="#top">回到顶部 ↑</a></div></footer>{{end}}
 {{define "pagination"}}
 {{with .}}{{if or .PrevURL .NextURL}}
 <nav class="blog-pagination" aria-label="文章分页">
@@ -37,6 +52,7 @@
   {{with .NextPost}}<a rel="next" href="{{.URL}}"><span>下一篇 →</span>{{.Title}}</a>{{end}}
 </nav>
 {{end}}
+{{with index .Widgets "post.after"}}<aside class="site-widgets" aria-label="文章扩展小工具">{{template "widget-list" .}}</aside>{{end}}
 </main>{{template "footer" .}}</body></html>{{end}}
 {{define "archive-filters"}}
 <ul class="archive-filters" role="list">

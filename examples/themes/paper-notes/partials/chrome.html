@@ -72,3 +72,19 @@
 {{define "paper-terms"}}
 <ul class="paper-terms" role="list">{{range .}}<li><a href="{{.URL}}"{{if .Selected}} aria-current="true"{{end}}>{{.Name}} <small>{{.Count}}</small></a></li>{{else}}<li>暂无</li>{{end}}</ul>
 {{end}}
+
+{{define "paper-widgets"}}{{range .}}{{$widget := .}}
+<section class="paper-widget paper-widget-{{.Type}}">
+  {{with .Title}}<h2>{{.}}</h2>{{end}}
+  {{if eq .Type "author"}}{{with .Author}}<div class="paper-widget-author">
+    {{with .AvatarURL}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+    {{with .Name}}<strong>{{.}}</strong>{{end}}
+    {{with .Bio}}<div class="paper-widget-bio">{{.}}</div>{{end}}
+    {{with .URL}}<a href="{{.}}">了解更多 →</a>{{end}}
+  </div>{{end}}
+  {{else if eq .Type "recent-posts"}}<ul class="paper-widget-list">{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a>{{if $widget.ShowDate}}<time datetime="{{isoDate .PublishedAt}}">{{date .PublishedAt}}</time>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "tag-cloud"}}<ul class="paper-widget-terms">{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{else if eq .Type "categories"}}<ul class="paper-widget-terms">{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a>{{if $widget.ShowCount}} <small>{{.Count}}</small>{{end}}</li>{{end}}</ul>
+  {{end}}
+</section>
+{{end}}{{end}}

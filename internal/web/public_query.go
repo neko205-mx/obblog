@@ -217,6 +217,9 @@ type PublicQuery struct {
 	byID               map[string]int
 	cache              map[postQuery]postResult
 	excerpts           map[string]string
+	allTags            []archiveTerm
+	allCategories      []archiveTerm
+	termsReady         bool
 	calls, rows, scans int
 }
 

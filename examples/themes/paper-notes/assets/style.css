@@ -77,3 +77,19 @@ body.paper-notes {
 }
 
 .feed-cover { display: block; width: 100%; max-height: 20rem; object-fit: cover; margin-block: .75rem; border-radius: .4rem; }
+
+/* Site widgets: a full-width card grid below the feed. */
+.paper-widgets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 1rem; margin-top: 1rem; }
+.paper-widget { background: var(--paper); border: 1px solid var(--rule); border-radius: .65rem; padding: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.paper-widget h2 { margin: 0 0 .65rem; font-size: 1rem; }
+.paper-widget ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.paper-widget li { display: flex; justify-content: space-between; gap: .5rem; font-size: .875rem; }
+.paper-widget time { color: var(--muted); white-space: nowrap; }
+.paper-widget-author { display: grid; gap: .4rem; }
+.paper-widget-author img { width: 3rem; height: 3rem; border-radius: 50%; object-fit: cover; }
+.paper-widget-bio { color: var(--muted); font-size: .9rem; }
+.paper-widget-bio > :first-child { margin-top: 0; }
+.paper-widget-bio > :last-child { margin-bottom: 0; }
+.paper-widget-terms { display: flex !important; flex-wrap: wrap; }
+.paper-widget-terms a { display: inline-block; padding: .05rem .55rem; border: 1px solid var(--rule); border-radius: 999px; text-decoration: none; }
+.paper-widget-terms small { color: var(--muted); }

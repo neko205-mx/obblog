@@ -13,6 +13,7 @@
     {{template "paper-post-meta" .}}
   </article>{{else}}<div class="paper-card">暂无已发布文章</div>{{end}}
   {{template "paper-pagination" .Pagination}}
+  {{with .Slot "sidebar"}}<section class="paper-widgets" aria-label="小工具">{{template "paper-widgets" .}}</section>{{end}}
 </main>
 {{template "paper-footer" .}}
 </body>

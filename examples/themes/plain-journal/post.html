@@ -20,6 +20,7 @@
       </p>
     </header>
     {{template "journal-content" .}}
+    {{with .Slot "post.after"}}<section class="journal-post-widgets" aria-label="文章底部小工具">{{template "journal-widgets" .}}</section>{{end}}
     {{if or .PreviousPost .NextPost}}
     <nav class="journal-adjacent" aria-label="相邻文章">
       {{with .PreviousPost}}<a rel="prev" href="{{.URL}}"><span>← 上一篇</span>{{.Title}}</a>{{end}}

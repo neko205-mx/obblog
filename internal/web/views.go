@@ -23,7 +23,14 @@ func isViewFile(name string) bool {
 // broken template; readers get the next available layout, never partial HTML.
 func (a *App) renderView(view string, data themeData, t publicTheme, preview bool, q *PublicQuery) ([]byte, error) {
 	data.View = view
-	t.bindNavigation(&data, q)
+	bind := func(theme publicTheme, navigation bool) {
+		q.postFields = theme.postFields
+		data.Widgets, _ = a.widgetsForTheme(theme, q)
+		if navigation {
+			theme.bindNavigation(&data, q)
+		}
+	}
+	bind(t, true)
 	entry := view
 	for t.info.ID != defaultPublicTheme {
 		body, err := a.executeLayout(t, entry, data, q)
@@ -51,6 +58,7 @@ func (a *App) renderView(view string, data themeData, t publicTheme, preview boo
 			page.Fields = t.pageFields.project(nil)
 			data.Page = &page
 		}
+		bind(t, false)
 	}
 	if _, ok := data.Menus["primary"]; !ok {
 		data.Menus["primary"] = pageLinks(q.blog.Pages)

@@ -31,6 +31,10 @@ cp -R examples/themes/plain-journal data/themes/
   "version": "1.0.0",
   "apiVersion": 2,
   "settings": "settings.json",
+  "widgetAreas": [
+    {"id":"sidebar", "label":"侧栏"},
+    {"id":"post.after", "label":"文章底部"}
+  ],
   "pageTemplates": [
     {"id":"profile", "label":"个人简介", "title":"关于我", "slug":"about", "style":"profile.css"}
   ]
@@ -158,6 +162,92 @@ export function mount({ root, signal, config, query, navigate }) {
 ```
 
 后台操作和公开查询见[导航菜单管理](publishing.md#导航菜单管理)。站点菜单与位置绑定分开保存。主导航统一使用 `.Menus.primary`，主题需声明 `primary` 位置，无需自行拼接独立页。
+
+## 小工具与渲染插槽
+
+主题声明区域，站点保存组件。区域 ID 决定哪个主题能复用同一份组合：Plain Journal 的侧栏和 Paper Notes 的文章底部都声明 `sidebar`、`post.after`，切换主题不会清空组件，只是按各自模板换一种布局。自定义区域使用小写字母、数字、点或连字符，例如 `home.after`；不同主题只有声明相同 ID 时才共享这份组合。
+
+```json
+{
+  "name": "Journal",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "widgetAreas": [
+    {"id":"sidebar", "label":"侧栏", "description":"显示在文章列表右侧"},
+    {"id":"post.after", "label":"文章底部"},
+    {"id":"body.end", "label":"页面末尾"}
+  ]
+}
+```
+
+内置区域 ID 包括 `head`、`post.before`、`post.after`、`sidebar`、`footer`、`body.end`，也可以声明其他 ID。区域只是位置，不会自动注入；主题在模板中调用 `.Slot`：
+
+| 区域 | 主题常用调用位置 | 说明 |
+| --- | --- | --- |
+| `head` | `<head>` 内 | 适合无可见布局的组件；不要放块级正文 |
+| `post.before` | 文章标题或正文之前 | 文章上下文仍由主题自己传入 |
+| `post.after` | 正文之后、相邻文章之前 | 文章底部组件 |
+| `sidebar` | 列表或正文旁 | 多列布局中的侧栏 |
+| `footer` | 页脚 | 站点级链接与简介 |
+| `body.end` | `</body>` 前 | 页面末尾区域 |
+
+区域值只包含组件数据；`.Site`、`.View`、`.Options` 和当前文章等模板根数据仍在调用处可用。同一区域内按后台保存顺序输出，不同区域的先后由模板调用顺序决定。
+
+```go-html-template
+{{define "widget-list"}}{{range .}}
+  <section class="widget widget-{{.Type}}">
+    {{with .Title}}<h2>{{.}}</h2>{{end}}
+    {{if eq .Type "author"}}{{with .Author}}
+      {{with .AvatarURL}}<img src="{{.}}" alt="">{{end}}
+      <strong>{{.Name}}</strong>
+      {{with .Bio}}<div class="widget-bio">{{.}}</div>{{end}}
+    {{end}}{{end}}
+    {{if eq .Type "recent-posts"}}<ul>{{range .Posts}}<li><a href="{{.URL}}">{{.Title}}</a></li>{{end}}</ul>{{end}}
+    {{if eq .Type "tag-cloud"}}<ul>{{range .Tags}}<li><a href="{{.URL}}">{{.Name}}</a> <small>{{.Count}}</small></li>{{end}}</ul>{{end}}
+    {{if eq .Type "categories"}}<ul>{{range .Categories}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
+  </section>
+{{end}}{{end}}
+
+<aside>{{template "widget-list" (.Slot "sidebar")}}</aside>
+{{template "widget-list" (.Slot "post.after")}}
+```
+
+点号区域 ID 也可以直接写 `.Widgets.sidebar`；`head`、`post.before` 等用 `{{template "widget-list" (.Slot "post.before")}}` 或 `{{range index .Widgets "post.before"}}`。区域顺序由模板调用顺序决定，同一区域内按后台保存顺序输出。
+
+组件数据都是结构化值，模板自行决定标记和样式：
+
+| 类型 | 字段 |
+| --- | --- |
+| 作者简介 | `Author.Name`、`Author.Bio`、`Author.AvatarURL`、`Author.URL` |
+| 最近文章 | `Posts`（文章条目字段同列表）、`ShowDate` |
+| 标签云 | `Tags`（`Name`、`URL`、`Count`）、`ShowCount` |
+| 分类列表 | `Categories`（`Name`、`URL`、`Count`）、`ShowCount` |
+
+标题、名称、链接和文章条目由 `html/template` 转义。`Author.Bio` 由受支持的 Markdown 渲染为安全 HTML，模板可用 `{{.Bio}}` 输出；原始 HTML 节点不会进入结果。不要把组件字段拼成 HTML 字符串，也不要对用户输入使用 `template.HTML`。
+
+- 最近文章复用 M2 的公开查询和本次请求的查询预算；文章下线后立即消失。
+- 标签云和分类列表只统计已上线文章，按文章数排序。
+- 图片只接受站点图片或 HTTPS 地址，不接受主题包内路径，因为组件属于站点、会被其他主题复用。
+- 单个组件读取或查询失败时只隐藏该组件，正文和其他区域继续渲染。小工具配置文件损坏时后台明确报错，公开页仍保留正文；修复前不会重置或覆盖文件。
+- 后台「小工具」页复用主题设置表单控件：添加组件、上移、下移、删除、填写标题与参数，最后整体保存。过期修订返回冲突并保留草稿；保存失败不会写入任何组件。组合保存在发布目录的 `widgets.json`，按站点隔离；切换主题不会删除其他区域的数据。后台编辑的是当前生效主题声明的区域。
+
+## 主题事件
+
+服务端在成功提交后发送业务事件，模板渲染、主题扫描、样例校验、后台预览和普通读取都不发送事件。事件属于 M6 的接口基础，当前由进程内接收器使用，主题脚本和独立插件不能直接订阅；M7 会在该接口上增加受控业务扩展。
+
+| 事件 | 资源 ID | 修订号 |
+| --- | --- | --- |
+| `theme.activated` | 主题 ID | 主题设置修订 |
+| `theme.deactivated` | 主题 ID | 主题设置修订 |
+| `theme.settings.updated` | 主题 ID | 新设置修订 |
+| `post.published` | 公开文章 ID | 公开副本修订 |
+| `post.updated` | 公开文章 ID | 公开副本修订 |
+| `post.unpublished` | 公开文章 ID | 下线副本修订 |
+| `page.published` | 独立页短地址 | 页面修订 |
+| `page.updated` | 独立页短地址 | 页面修订 |
+| `page.removed` | 独立页短地址 | 删除前修订 |
+
+事件字段为 `id`、`type`、`resourceId`、`revision` 和 `occurredAt`。启用主题先发送旧主题的 `theme.deactivated`，提交成功后发送新主题的 `theme.activated`；保存失败、校验失败和重复启用同一主题都不发送成功事件。发布、更新和下线只在发布副本真正变化后发送，私有 YAML、注释、重命名或不改变公开内容的刷新不发送更新事件。接收方按 `id` 去重重复投递，并可用 `resourceId` 与 `revision` 判断自己是否已处理过同一状态。
 
 ## 文章查询与分页
 

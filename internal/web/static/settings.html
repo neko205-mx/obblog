@@ -18,6 +18,7 @@
     <p id="settings-notice" class="settings-error" role="alert" hidden></p>
     <nav class="settings-tabs" aria-label="设置分区" role="tablist">
       <a id="tab-appearance" href="?tab=appearance" role="tab" aria-controls="settings-appearance" aria-selected="true">外观</a>
+      <a id="tab-widgets" href="?tab=widgets" role="tab" aria-controls="settings-widgets" aria-selected="false" tabindex="-1">小工具</a>
       <a id="tab-menus" href="?tab=menus" role="tab" aria-controls="settings-menus" aria-selected="false" tabindex="-1">导航菜单</a>
       <a id="tab-general" href="?tab=general" role="tab" aria-controls="settings-general" aria-selected="false" tabindex="-1">常规</a>
       <a id="tab-blog" href="?tab=blog" role="tab" aria-controls="settings-blog" aria-selected="false" tabindex="-1">博客</a>
@@ -89,6 +90,20 @@
           <div id="theme-settings-output"></div>
         </section>
       </section>
+    </section>
+    <section class="settings-panel" id="settings-widgets" role="tabpanel" aria-labelledby="tab-widgets" hidden>
+      <div class="section-heading">
+        <h2>小工具</h2>
+        <span id="widgets-state" class="mode-badge" role="status"></span>
+      </div>
+      <p class="field-note">区域由当前主题声明，组件顺序和设置属于站点。<span id="widget-limits"></span></p>
+      <p id="widgets-empty" class="field-note" hidden>当前主题没有声明小工具区域。安装或启用提供侧栏、文章底部等区域的主题后，可在这里组合组件。</p>
+      <div id="widgets-areas"></div>
+      <p id="widgets-error" class="settings-error" role="alert" hidden></p>
+      <div class="settings-actions">
+        <button type="button" id="widgets-save" class="save-button" disabled>保存所有小工具</button>
+        <button type="button" id="widgets-reload">重新读取</button>
+      </div>
     </section>
     <section class="settings-panel" id="settings-menus" role="tabpanel" aria-labelledby="tab-menus" hidden>
       <div class="section-heading">

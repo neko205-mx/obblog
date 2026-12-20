@@ -20,6 +20,7 @@
     {{with .NextPost}}<a rel="next" href="{{.URL}}"><span>下一篇 →</span>{{.Title}}</a>{{end}}
   </nav>
   {{end}}
+  {{with .Slot "post.after"}}<section class="paper-widgets" aria-label="文章底部小工具">{{template "paper-widgets" .}}</section>{{end}}
   {{with relatedPosts .Post.ID 3}}
   <section class="paper-card paper-related" aria-labelledby="related-title">
     <h2 id="related-title">相关文章</h2>

@@ -1,11 +1,9 @@
 package web
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"html/template"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,13 +13,8 @@ import (
 
 const (
 	maxThemeWidgetAreas = 16
-	maxAreaWidgets      = 8
 	maxSiteWidgets      = 32
-	maxWidgetSettings   = 64 << 10
 )
-
-var widgetAreaPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+){0,3}$`)
-var widgetInstanceID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 // widgetArea is a theme-declared slot. The theme owns the position and markup;
 // the site owns the ordered widgets placed in it.
@@ -58,7 +51,7 @@ var publicWidgetTypes = func() []widgetTypeDef {
 			ID: "recent-posts", Label: "最近文章", DefaultTitle: "最近文章",
 			Description: "按发布时间列出最新的已上线文章。",
 			Fields: contentFields{
-				{ID: "count", Label: "篇数", Type: "number", Min: floatPtr(1), Max: floatPtr(20), Default: float64(5)},
+				{ID: "count", Label: "篇数", Type: "number", Min: floatPtr(1), Max: floatPtr(20), Integer: true, Default: float64(5)},
 				{ID: "showDate", Label: "显示日期", Type: "boolean", Default: true},
 			},
 		},
@@ -66,7 +59,7 @@ var publicWidgetTypes = func() []widgetTypeDef {
 			ID: "tag-cloud", Label: "标签云", DefaultTitle: "标签",
 			Description: "按文章数量列出已上线文章的标签。",
 			Fields: contentFields{
-				{ID: "limit", Label: "标签数量", Type: "number", Min: floatPtr(1), Max: floatPtr(50), Default: float64(20)},
+				{ID: "limit", Label: "标签数量", Type: "number", Min: floatPtr(1), Max: floatPtr(50), Integer: true, Default: float64(20)},
 				{ID: "showCount", Label: "显示文章数", Type: "boolean", Default: true},
 			},
 		},
@@ -74,7 +67,7 @@ var publicWidgetTypes = func() []widgetTypeDef {
 			ID: "categories", Label: "分类列表", DefaultTitle: "分类",
 			Description: "按文章数量列出已上线文章的分类。",
 			Fields: contentFields{
-				{ID: "limit", Label: "分类数量", Type: "number", Min: floatPtr(1), Max: floatPtr(50), Default: float64(20)},
+				{ID: "limit", Label: "分类数量", Type: "number", Min: floatPtr(1), Max: floatPtr(50), Integer: true, Default: float64(20)},
 				{ID: "showCount", Label: "显示文章数", Type: "boolean", Default: true},
 			},
 		},
@@ -89,15 +82,6 @@ var publicWidgetTypes = func() []widgetTypeDef {
 
 func floatPtr(v float64) *float64 { return &v }
 
-func widgetTypeByID(id string) (widgetTypeDef, bool) {
-	for _, def := range publicWidgetTypes {
-		if def.ID == id {
-			return def, true
-		}
-	}
-	return widgetTypeDef{}, false
-}
-
 func widgetTypeFromCatalog(catalog []widgetTypeDef, id string) (widgetTypeDef, bool) {
 	for _, def := range catalog {
 		if def.ID == id {
@@ -107,25 +91,11 @@ func widgetTypeFromCatalog(catalog []widgetTypeDef, id string) (widgetTypeDef, b
 	return widgetTypeDef{}, false
 }
 
-// splitPluginWidgetType parses plugin:<pluginID>:<capabilityID> widget types.
-func splitPluginWidgetType(typeID string) (pluginID, capabilityID string, ok bool) {
-	parts := strings.Split(typeID, ":")
-	if len(parts) != 3 || parts[0] != "plugin" || !pluginIDPattern.MatchString(parts[1]) || !pluginCapabilityPattern.MatchString(parts[2]) {
-		return "", "", false
-	}
-	return parts[1], parts[2], true
-}
-
-func isPluginWidgetType(typeID string) bool {
-	_, _, ok := splitPluginWidgetType(typeID)
-	return ok
-}
-
 // widgetCatalog lists built-in widgets plus cards capabilities of installed
 // plugins. It only reads manifests and site state and never starts a plugin.
 func (a *App) widgetCatalog() ([]widgetTypeDef, []string) {
 	catalog := append([]widgetTypeDef(nil), publicWidgetTypes...)
-	var warnings []string
+	warnings := []string{}
 	entries, err := a.pluginCatalog()
 	if err != nil {
 		return catalog, []string{"无法读取插件目录：" + err.Error()}
@@ -137,18 +107,23 @@ func (a *App) widgetCatalog() ([]widgetTypeDef, []string) {
 	} else {
 		records, stateErr = a.publications.PluginRecords()
 	}
+	if stateErr != nil {
+		warnings = append(warnings, "无法读取插件配置，请检查插件管理页")
+	}
 	for _, entry := range entries {
 		if entry.Error != "" {
+			warnings = append(warnings, fmt.Sprintf("插件 %s：%s", entry.ID, entry.Error))
 			continue
 		}
 		for _, capability := range entry.Manifest.Capabilities {
 			if capability.Kind != pluginKindCards {
 				continue
 			}
+			fields := append(contentFields{}, capability.Input...)
 			def := widgetTypeDef{
 				ID: "plugin:" + entry.ID + ":" + capability.ID, Label: capability.Label,
 				Description: capability.Description, DefaultTitle: capability.Label,
-				Fields: contentFields(capability.Input), Plugin: entry.ID, Capability: capability.ID,
+				Fields: fields, Plugin: entry.ID, Capability: capability.ID,
 			}
 			switch {
 			case stateErr != nil:
@@ -173,7 +148,7 @@ func validateThemeWidgetAreas(areas []widgetArea) error {
 	}
 	seen := make(map[string]bool, len(areas))
 	for _, area := range areas {
-		if !widgetAreaPattern.MatchString(area.ID) || !validThemeLabel(area.Label) || len(area.Description) > 500 || seen[area.ID] {
+		if !publication.ValidWidgetArea(area.ID) || !validThemeLabel(area.Label) || len(area.Description) > 500 || seen[area.ID] {
 			return fmt.Errorf("无效或重复的小工具区域 %q", area.ID)
 		}
 		seen[area.ID] = true
@@ -183,7 +158,7 @@ func validateThemeWidgetAreas(areas []widgetArea) error {
 
 func normalizeWidgetTitle(raw string) (string, error) {
 	title := strings.TrimSpace(raw)
-	if !utf8.ValidString(title) || len(title) > 120 || strings.ContainsFunc(title, unicode.IsControl) {
+	if !utf8.ValidString(title) || len(title) > publication.MaxWidgetTitleBytes || strings.ContainsFunc(title, unicode.IsControl) {
 		return "", errors.New("组件标题无效或超过 120 字节")
 	}
 	return title, nil
@@ -236,175 +211,6 @@ type themeWidgetAuthor struct {
 	Bio       template.HTML
 	AvatarURL string
 	URL       string
-}
-
-func widgetInt(value any, fallback int) int {
-	switch n := value.(type) {
-	case float64:
-		return int(n)
-	case int:
-		return n
-	}
-	return fallback
-}
-
-func (q *PublicQuery) termCloud(category bool) []archiveTerm {
-	if !q.termsReady {
-		tags, categories := map[string]archiveTerm{}, map[string]archiveTerm{}
-		for _, article := range q.posts {
-			addTerms(tags, article.Tags)
-			addTerms(categories, article.Categories)
-		}
-		q.allTags = archiveTerms(tags, postQuery{}, false)
-		q.allCategories = archiveTerms(categories, postQuery{}, true)
-		q.termsReady = true
-	}
-	list := q.allTags
-	if category {
-		list = q.allCategories
-	}
-	return append([]archiveTerm(nil), list...)
-}
-
-func (a *App) renderPluginWidget(instance publication.WidgetInstance, title, pluginID, capabilityID string, pluginCalls *int) (themeWidget, error) {
-	entry, found, err := a.pluginEntryByID(pluginID)
-	if err != nil {
-		return themeWidget{}, errors.New("无法读取插件目录")
-	}
-	if !found {
-		return themeWidget{}, errors.New("插件未安装")
-	}
-	if entry.Error != "" {
-		return themeWidget{}, errors.New("插件清单无效")
-	}
-	capability, ok := entry.Manifest.capability(capabilityID)
-	if !ok || capability.Kind != pluginKindCards {
-		return themeWidget{}, errors.New("插件未提供该卡片能力")
-	}
-	fields := contentFields(capability.Input)
-	settings, _, err := resolveThemeFields(nil, "", []themeSettingsField(fields), instance.Settings, nil)
-	if err != nil {
-		return themeWidget{}, errors.New("插件组件设置无效")
-	}
-	if err := a.checkMedia([]themeSettingsField(fields), settings); err != nil {
-		return themeWidget{}, err
-	}
-	if *pluginCalls >= maxPluginWidgetCalls {
-		return themeWidget{}, fmt.Errorf("每页最多调用 %d 次插件组件", maxPluginWidgetCalls)
-	}
-	*pluginCalls++
-	raw, err := a.callPlugin(context.Background(), entry, capability, settings)
-	if err != nil {
-		return themeWidget{}, err
-	}
-	cards, err := parsePluginCards(raw)
-	if err != nil {
-		a.notePluginError(pluginID, err.Error())
-		return themeWidget{}, err
-	}
-	return themeWidget{ID: instance.ID, Type: instance.Type, Title: title, Cards: cards}, nil
-}
-
-// renderWidget reuses PublicQuery so widget queries share the request cache,
-// budget and visibility rules with template queries. Plugin widgets are only
-// invoked for live public pages, never during previews or validation.
-func (a *App) renderWidget(instance publication.WidgetInstance, q *PublicQuery, live bool, pluginCalls *int) (themeWidget, error) {
-	if !widgetInstanceID.MatchString(instance.ID) {
-		return themeWidget{}, errors.New("组件类型或标识无效")
-	}
-	title, err := normalizeWidgetTitle(instance.Title)
-	if err != nil {
-		return themeWidget{}, err
-	}
-	if pluginID, capabilityID, ok := splitPluginWidgetType(instance.Type); ok {
-		if !live {
-			return themeWidget{}, errors.New("预览不启动插件")
-		}
-		return a.renderPluginWidget(instance, title, pluginID, capabilityID, pluginCalls)
-	}
-	def, ok := widgetTypeByID(instance.Type)
-	if !ok {
-		return themeWidget{}, errors.New("组件类型或标识无效")
-	}
-	settings, err := def.resolve(instance.Settings)
-	if err != nil {
-		return themeWidget{}, err
-	}
-	widget := themeWidget{ID: instance.ID, Type: instance.Type, Title: title}
-	switch instance.Type {
-	case "author":
-		name, _ := settings["name"].(string)
-		name = strings.TrimSpace(name)
-		if name == "" {
-			name = q.blog.Author
-		}
-		bio, _ := settings["bio"].(string)
-		avatar, _ := settings["avatar"].(string)
-		link, _ := settings["link"].(string)
-		author := &themeWidgetAuthor{Name: name, AvatarURL: avatar, URL: link}
-		if strings.TrimSpace(bio) != "" {
-			rendered, err := renderStandalone(bio, q.articles, "")
-			if err != nil {
-				return themeWidget{}, errors.New("作者简介无法渲染")
-			}
-			author.Bio = template.HTML(strings.TrimSpace(rendered.HTML))
-		}
-		widget.Author = author
-	case "recent-posts":
-		count := widgetInt(settings["count"], 5)
-		result, err := q.templateList(postQuery{Page: 1, Limit: count, OrderBy: "published", Order: "desc", recent: true})
-		if err != nil {
-			return themeWidget{}, err
-		}
-		widget.Posts = result.Items
-		widget.ShowDate, _ = settings["showDate"].(bool)
-	case "tag-cloud", "categories":
-		category := instance.Type == "categories"
-		limit := widgetInt(settings["limit"], 20)
-		list := q.termCloud(category)
-		if limit < len(list) {
-			list = list[:limit]
-		}
-		if category {
-			widget.Categories = list
-		} else {
-			widget.Tags = list
-		}
-		widget.ShowCount, _ = settings["showCount"].(bool)
-	default:
-		return themeWidget{}, errors.New("未知组件类型")
-	}
-	return widget, nil
-}
-
-// widgetsForTheme always returns every declared area (possibly empty) so
-// templates using .Widgets.sidebar never hit a missing map key. One broken
-// widget is omitted with a warning instead of failing the page.
-func (a *App) widgetsForTheme(t publicTheme, q *PublicQuery, live bool) (map[string][]themeWidget, []string) {
-	result := make(map[string][]themeWidget, len(t.widgetAreas))
-	for _, area := range t.widgetAreas {
-		result[area.ID] = []themeWidget{}
-	}
-	if len(t.widgetAreas) == 0 || a.publications == nil {
-		return result, nil
-	}
-	stored, _, err := a.publications.Widgets()
-	if err != nil {
-		return result, []string{"无法读取小工具配置"}
-	}
-	var warnings []string
-	pluginCalls := 0
-	for _, area := range t.widgetAreas {
-		for _, instance := range stored[area.ID] {
-			widget, err := a.renderWidget(instance, q, live, &pluginCalls)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("区域 %s 的组件 %s 已隐藏：%v", area.ID, instance.ID, err))
-				continue
-			}
-			result[area.ID] = append(result[area.ID], widget)
-		}
-	}
-	return result, warnings
 }
 
 // sampleWidgets exercises every built-in widget branch and the cards template

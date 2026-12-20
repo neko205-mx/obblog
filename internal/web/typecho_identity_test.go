@@ -64,7 +64,7 @@ func TestTypechoImportRenameAndReimport(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, original.Path)); !os.IsNotExist(err) {
 				t.Fatalf("original path recreated: %v", err)
 			}
-			if _, err := reopened.publications.Set(reopened.vault, moved, false, nil, "", ""); err != nil {
+			if _, _, err := reopened.publications.SetWithChanges(reopened.vault, moved, false, nil, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			p = importPlanForTest(t, h, "", "")

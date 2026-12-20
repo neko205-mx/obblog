@@ -25,14 +25,17 @@ func TestWidgetsIsolationConflictAndDamage(t *testing.T) {
 	areas := map[string][]WidgetInstance{
 		"sidebar": {{ID: "w-author", Type: "author", Title: "About", Settings: map[string]any{"bio": "hello"}}},
 	}
-	next, err := s.SetWidgets(revision, areas)
+	next, err := s.SetWidgets(revision, "default", areas)
 	if err != nil || next == revision {
 		t.Fatal(next, err)
 	}
-	if _, err := other.SetWidgets(revision, areas); !errors.Is(err, ErrWidgetsConflict) {
+	if _, err := s.SetWidgets(next, "changed", areas); !errors.Is(err, ErrWidgetsConflict) {
+		t.Fatal("changed theme accepted", err)
+	}
+	if _, err := other.SetWidgets(revision, "default", areas); !errors.Is(err, ErrWidgetsConflict) {
 		t.Fatal("another site's revision accepted", err)
 	}
-	if _, err := s.SetWidgets(revision, areas); !errors.Is(err, ErrWidgetsConflict) {
+	if _, err := s.SetWidgets(revision, "default", areas); !errors.Is(err, ErrWidgetsConflict) {
 		t.Fatal("stale revision accepted", err)
 	}
 	stored, got, err := s.Widgets()
@@ -45,10 +48,10 @@ func TestWidgetsIsolationConflictAndDamage(t *testing.T) {
 	if err != nil || again["sidebar"][0].Title != "About" || again["sidebar"][0].Settings["bio"] != "hello" {
 		t.Fatal("returned widgets alias store state", again, err)
 	}
-	if _, err := s.SetWidgets(next, map[string][]WidgetInstance{"sidebar": {{ID: "w-1", Type: "author", Title: strings.Repeat("x", 130), Settings: map[string]any{}}}}); !errors.Is(err, ErrInvalidWidgets) {
+	if _, err := s.SetWidgets(next, "default", map[string][]WidgetInstance{"sidebar": {{ID: "w-1", Type: "author", Title: strings.Repeat("x", 130), Settings: map[string]any{}}}}); !errors.Is(err, ErrInvalidWidgets) {
 		t.Fatal("invalid widget accepted", err)
 	}
-	if _, err := s.SetWidgets(next, map[string][]WidgetInstance{"sidebar": make([]WidgetInstance, MaxWidgetsPerArea+1)}); !errors.Is(err, ErrInvalidWidgets) {
+	if _, err := s.SetWidgets(next, "default", map[string][]WidgetInstance{"sidebar": make([]WidgetInstance, MaxWidgetsPerArea+1)}); !errors.Is(err, ErrInvalidWidgets) {
 		t.Fatal("oversized area accepted", err)
 	}
 	reopened, err := Open(data, t.TempDir())
@@ -66,7 +69,7 @@ func TestWidgetsIsolationConflictAndDamage(t *testing.T) {
 		if _, _, err := s.Widgets(); !errors.Is(err, ErrInvalidStore) {
 			t.Fatalf("damaged file accepted: %s %v", raw, err)
 		}
-		if _, err := s.SetWidgets(next, areas); !errors.Is(err, ErrInvalidStore) {
+		if _, err := s.SetWidgets(next, "default", areas); !errors.Is(err, ErrInvalidStore) {
 			t.Fatalf("damaged file overwritten: %s %v", raw, err)
 		}
 		if got, err := os.ReadFile(path); err != nil || string(got) != raw {

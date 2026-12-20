@@ -64,7 +64,7 @@ func parsePluginAPIInput(fields contentFields, rawQuery string) (map[string]any,
 
 func (a *App) publicPluginAPI(w http.ResponseWriter, r *http.Request) {
 	pluginID, endpointID := r.PathValue("plugin"), r.PathValue("endpoint")
-	if !pluginIDPattern.MatchString(pluginID) || !pluginIDPattern.MatchString(endpointID) {
+	if !publication.ValidPluginID(pluginID) || !publication.ValidPluginID(endpointID) {
 		fail(w, http.StatusNotFound, "未找到插件接口")
 		return
 	}

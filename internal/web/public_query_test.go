@@ -145,7 +145,7 @@ func TestPublicDetailAPIAndWithdrawal(t *testing.T) {
 	if w := publicGet(a, "/api"+posts[2].URL); w.Code != 200 {
 		t.Fatal("offline public copy failed", w.Code)
 	}
-	if _, err := a.publications.Set(nil, "query-2.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(nil, "query-2.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/api/pages/missing", "/api" + posts[2].URL, posts[2].URL} {
@@ -175,7 +175,7 @@ func TestRelatedPostsAPI(t *testing.T) {
 	if w := publicGet(a, path+"?tag=Go"); w.Code != 400 {
 		t.Fatal(w.Code)
 	}
-	if _, err := a.publications.Set(a.vault, "query-1.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "query-1.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	after := decodePageResponse[postResult](t, publicGet(a, path), 200)
@@ -284,7 +284,7 @@ func TestThemeQueryFunctionsAndPreview(t *testing.T) {
 	if len(got) != 4 || got[1] != "Beta,Alpha," {
 		t.Fatal(got)
 	}
-	if _, err := a.publications.Set(a.vault, "query-1.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "query-1.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := publicGet(a, posts[0].URL).Body.String(); !strings.HasPrefix(got, "Gamma|Alpha,|") || strings.Contains(got, "Beta") {

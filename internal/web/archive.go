@@ -106,20 +106,56 @@ func archiveTerms(index map[string]archiveTerm, f postQuery, category bool) []ar
 	return result
 }
 
-func (q *PublicQuery) archive(f postQuery) archiveData {
-	tags, categories := map[string]archiveTerm{}, map[string]archiveTerm{}
-	data := archiveData{Title: "归档", Query: f.Query, Tag: f.Tag, Category: f.Category, Filtered: f.Query != "" || f.Tag != "" || f.Category != "" || f.Year != 0 || f.Month != 0 || f.Include != "" || f.Exclude != "" || f.Format != "" || f.HasCover != ""}
-	for _, article := range q.posts {
-		data.Stats.Posts++
-		data.Stats.Words += article.Words
-		addTerms(tags, article.Tags)
-		addTerms(categories, article.Categories)
+// Counts always cover the entire publication snapshot. Filtered archives
+// have their own toggle links; only unfiltered links can be shared with slots.
+type archiveTaxonomy struct {
+	stats                   archiveStats
+	tags, categories        map[string]archiveTerm
+	tagLinks, categoryLinks []archiveTerm
+}
+
+func (q *PublicQuery) terms() *archiveTaxonomy {
+	if q.taxonomy == nil {
+		tax := &archiveTaxonomy{tags: map[string]archiveTerm{}, categories: map[string]archiveTerm{}}
+		for _, article := range q.posts {
+			tax.stats.Posts++
+			tax.stats.Words += article.Words
+			addTerms(tax.tags, article.Tags)
+			addTerms(tax.categories, article.Categories)
+		}
+		tax.stats.Tags = len(tax.tags)
+		tax.stats.Categories = len(tax.categories)
+		q.taxonomy = tax
 	}
-	data.Stats.Tags = len(tags)
-	data.Stats.Categories = len(categories)
-	data.Tags = archiveTerms(tags, f, false)
-	data.Categories = archiveTerms(categories, f, true)
+	return q.taxonomy
+}
+
+func (q *PublicQuery) termCloud(category bool) []archiveTerm {
+	t := q.terms()
+	if category {
+		if t.categoryLinks == nil {
+			t.categoryLinks = archiveTerms(t.categories, postQuery{}, true)
+		}
+		return t.categoryLinks
+	}
+	if t.tagLinks == nil {
+		t.tagLinks = archiveTerms(t.tags, postQuery{}, false)
+	}
+	return t.tagLinks
+}
+
+func (q *PublicQuery) archive(f postQuery) archiveData {
+	data := archiveData{Title: "归档", Query: f.Query, Tag: f.Tag, Category: f.Category, Filtered: f.Query != "" || f.Tag != "" || f.Category != "" || f.Year != 0 || f.Month != 0 || f.Include != "" || f.Exclude != "" || f.Format != "" || f.HasCover != ""}
+	tax := q.terms()
+	data.Stats = tax.stats
 	params := f.params()
+	if len(params) == 0 {
+		data.Tags = q.termCloud(false)
+		data.Categories = q.termCloud(true)
+	} else {
+		data.Tags = archiveTerms(tax.tags, f, false)
+		data.Categories = archiveTerms(tax.categories, f, true)
+	}
 	keys := make([]string, 0, len(params))
 	for key := range params {
 		if key != "q" {
@@ -146,13 +182,13 @@ func (archive *archiveData) group(result postResult) {
 	}
 }
 
-func (a *App) renderPostList(w http.ResponseWriter, path, raw string, preview *publicTheme) {
+func (a *App) renderPostList(w http.ResponseWriter, r *http.Request, path, raw string, preview *publicTheme) {
 	f, err := parsePostQuery(raw)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	q := a.publicQuery()
+	q := a.publicQueryWithContext(r.Context())
 	theme := a.themeForRequest(q, preview)
 	if path == "/author" && q.blog.Author == "" {
 		a.writeThemedPage(w, "404", newThemeData(q.blog), theme, preview != nil, q)

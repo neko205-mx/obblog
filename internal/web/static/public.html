@@ -22,7 +22,7 @@
   {{end}}
 </section>
 {{end}}{{end}}
-{{define "footer"}}<footer class="site-footer">{{with index .Widgets "footer"}}<section class="site-widgets site-widgets-footer" aria-label="页脚小工具">{{template "widget-list" .}}</section>{{end}}<div class="site-footer-bar"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a>{{with index .Menus "footer"}}<nav aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}<a href="#top">回到顶部 ↑</a></div></footer>{{end}}
+{{define "footer"}}<footer class="site-footer">{{with .Slot "footer"}}<section class="site-widgets site-widgets-footer" aria-label="页脚小工具">{{template "widget-list" .}}</section>{{end}}<div class="site-footer-bar"><a href="/">{{if .Site.Footer}}{{.Site.Footer}}{{else}}{{.Site.Title}}{{end}}</a>{{with index .Menus "footer"}}<nav aria-label="页脚导航">{{template "menu-items" .}}</nav>{{end}}<a href="#top">回到顶部 ↑</a></div></footer>{{end}}
 {{define "pagination"}}
 {{with .}}{{if or .PrevURL .NextURL}}
 <nav class="blog-pagination" aria-label="文章分页">
@@ -53,7 +53,7 @@
   {{with .NextPost}}<a rel="next" href="{{.URL}}"><span>下一篇 →</span>{{.Title}}</a>{{end}}
 </nav>
 {{end}}
-{{with index .Widgets "post.after"}}<aside class="site-widgets" aria-label="文章扩展小工具">{{template "widget-list" .}}</aside>{{end}}
+{{with .Slot "post.after"}}<aside class="site-widgets" aria-label="文章扩展小工具">{{template "widget-list" .}}</aside>{{end}}
 </main>{{template "footer" .}}</body></html>{{end}}
 {{define "archive-filters"}}
 <ul class="archive-filters" role="list">

@@ -29,9 +29,12 @@ const (
 // Event identifies one committed change. ResourceID and Revision let a
 // consumer deduplicate state it may already have; ID identifies this delivery.
 type Event struct {
-	ID         string    `json:"id"`
-	Type       string    `json:"type"`
-	ResourceID string    `json:"resourceId"`
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	ResourceID string `json:"resourceId"`
+	// PreviousID is present when a committed rename keeps the resource
+	// identity, for example a standalone page whose public slug changed.
+	PreviousID string    `json:"previousId,omitempty"`
 	Revision   string    `json:"revision"`
 	OccurredAt time.Time `json:"occurredAt"`
 }
@@ -40,6 +43,14 @@ type Event struct {
 // validation, previews, or failed writes.
 func New(kind, resourceID, revision string) Event {
 	return Event{ID: rand.Text(), Type: kind, ResourceID: resourceID, Revision: revision, OccurredAt: time.Now().UTC()}
+}
+
+// NewWithPrevious marks a rename that preserves the resource identity. The
+// resource ID is the committed identifier; PreviousID is the superseded one.
+func NewWithPrevious(kind, resourceID, previousID, revision string) Event {
+	event := New(kind, resourceID, revision)
+	event.PreviousID = previousID
+	return event
 }
 
 // Sink receives committed events. Deliveries are synchronous and ordered, so

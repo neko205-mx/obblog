@@ -173,7 +173,7 @@ func TestCachedThemeRequestsKeepOwnQueriesAndDrafts(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if _, err := a.publications.Set(a.vault, "first.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "first.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if body := publicGet(a, "/").Body.String(); body != "true:" {

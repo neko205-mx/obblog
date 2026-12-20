@@ -253,15 +253,8 @@ func referenceKey(target string, wiki bool) string {
 	return "markdown:" + target
 }
 
-// Set toggles one copy or changes its date. Repeating an enabled toggle does not
-// silently refresh the body; Refresh is tied to explicit sync/save operations.
-func (s *Store) Set(v *vault.Vault, name string, enabled bool, date *time.Time, head, revision string) (*Article, error) {
-	article, _, err := s.SetWithChanges(v, name, enabled, date, head, revision)
-	return article, err
-}
-
-// SetWithChanges is Set plus the committed public transitions. Callers use the
-// changes to publish events after the store write, never before it.
+// SetWithChanges changes publication state or date and returns committed
+// transitions. Repeating an enable does not implicitly refresh the body.
 func (s *Store) SetWithChanges(v *vault.Vault, name string, enabled bool, date *time.Time, head, revision string) (*Article, []ArticleChange, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -299,7 +292,7 @@ func (s *Store) SetWithChanges(v *vault.Vault, name string, enabled bool, date *
 		if err != nil {
 			return nil, nil, err
 		}
-		copy, err := s.copy(v, snapshot, &article, revision)
+		copy, err := s.copy(v, snapshot, &article, revision, s.articles)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -321,7 +314,7 @@ func (s *Store) SetWithChanges(v *vault.Vault, name string, enabled bool, date *
 	return &article, changes, nil
 }
 
-func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, expected string) (*Article, error) {
+func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, expected string, targets map[string]*Article) (*Article, error) {
 	raw, _, err := v.ReadNote(previous.Path)
 	if err != nil {
 		return nil, err
@@ -331,10 +324,10 @@ func (s *Store) copy(v *vault.Vault, snapshot *vault.Snapshot, previous *Article
 	if expected != "" && vault.Revision(raw) != expected {
 		return nil, vault.ErrConflict
 	}
-	return s.copySource(v, snapshot, previous, raw)
+	return s.copySource(v, snapshot, previous, raw, targets)
 }
 
-func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, raw []byte) (*Article, error) {
+func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *Article, raw []byte, targets map[string]*Article) (*Article, error) {
 	article := *previous
 	article.Source = string(raw)
 	meta, err := markdown.ExtractPublicationFrontMatter(raw)
@@ -380,7 +373,10 @@ func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *A
 		article.Assets[entry.Path] = blob
 	}
 	article.Enabled = true
-	rendered, err := Render(&article, map[string]*Article{article.Path: &article})
+	if targets == nil {
+		targets = map[string]*Article{article.Path: &article}
+	}
+	rendered, err := Render(&article, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +393,7 @@ func (s *Store) copySource(v *vault.Vault, snapshot *vault.Snapshot, previous *A
 	newAssets, _ := json.Marshal(article.Assets)
 	old := *previous
 	old.Enabled = true
-	oldRendered, err := Render(&old, map[string]*Article{old.Path: &old})
+	oldRendered, err := Render(&old, targets)
 	if err != nil {
 		return nil, err
 	}
@@ -448,13 +444,6 @@ func (s *Store) writeBlob(source io.Reader, ext string) (string, error) {
 	return blob, nil
 }
 
-// Refresh publishes only enabled notes. Removed sources are withdrawn; the
-// original ID and publication date policy are retained for re-publication.
-func (s *Store) Refresh(v *vault.Vault, renames map[string]string, head string, saved *vault.SavedNote) error {
-	_, err := s.RefreshWithChanges(v, renames, head, saved)
-	return err
-}
-
 // RefreshWithChanges reports only public transitions. Renames and private
 // YAML/comment edits keep the same revision and produce no event.
 func (s *Store) RefreshWithChanges(v *vault.Vault, renames map[string]string, head string, saved *vault.SavedNote) ([]ArticleChange, error) {
@@ -468,12 +457,19 @@ func (s *Store) RefreshWithChanges(v *vault.Vault, renames map[string]string, he
 		return nil, err
 	}
 	next := cloneMap(s.articles)
+	// Both renders use the same public identities. Keep old paths for the
+	// previous copy and add new ones only for moves that actually succeeded.
+	targets := s.articles
+	if len(renames) != 0 {
+		targets = cloneMap(s.articles)
+	}
 	for old, name := range renames {
 		if article := next[old]; article != nil && next[name] == nil && vault.ValidPath(name) && vault.Kind(name) == "note" {
 			moved := *article
 			moved.Path = name
 			delete(next, old)
 			next[name] = &moved
+			targets[name] = &moved
 		}
 	}
 	for name, previous := range next {
@@ -493,7 +489,7 @@ func (s *Store) RefreshWithChanges(v *vault.Vault, renames map[string]string, he
 			next[name] = &removed
 			continue
 		}
-		article, err := s.copy(v, snapshot, previous, expected)
+		article, err := s.copy(v, snapshot, previous, expected, targets)
 		if err != nil {
 			return nil, err
 		}

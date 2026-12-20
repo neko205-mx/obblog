@@ -274,3 +274,6 @@ code, pre { font-family: var(--mono); }
 .plugin-toggles, .plugin-secrets { border: 1px solid var(--line); border-radius: .45rem; padding: .6rem .8rem; display: grid; gap: .5rem; }
 .plugin-toggle, .plugin-clear-secret { display: flex; align-items: center; gap: .5rem; }
 .plugin-card .settings-error { margin: 0; }
+
+.plugin-controls { border: 0; padding: 0; margin: 0; display: grid; gap: .7rem; min-width: 0; }
+.plugin-controls:disabled { opacity: .75; }

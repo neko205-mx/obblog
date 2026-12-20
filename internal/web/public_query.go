@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -14,15 +15,19 @@ import (
 
 	"obblog/internal/markdown"
 	"obblog/internal/publication"
+	"obblog/internal/vault"
 )
 
 const (
-	defaultPostLimit   = 20
-	maxPostLimit       = 100
-	maxPageNumber      = 1_000_000
-	maxTemplateQueries = 32
-	maxQueryRows       = 500
-	maxQueryScans      = 200_000
+	defaultPostLimit         = 20
+	maxPostLimit             = 100
+	maxPageNumber            = 1_000_000
+	maxTemplateQueries       = 32
+	maxQueryRows             = 500
+	maxQueryScans            = 200_000
+	maxWidgetTemplateQueries = 8
+	maxWidgetQueryRows       = 100
+	maxWidgetQueryScans      = 50_000
 )
 
 // A comparable, normalized key for both HTTP and template queries. ID lists
@@ -209,18 +214,19 @@ type postResult struct {
 // PublicQuery is scoped to one render, including partials. Never put this
 // object (which holds source records) into a template's data or a JSON result.
 type PublicQuery struct {
-	postFields         contentFields
-	articles           map[string]*publication.Article
-	blog               *publication.Blog
-	generation         uint64
-	posts              []*publication.Article
-	byID               map[string]int
-	cache              map[postQuery]postResult
-	excerpts           map[string]string
-	allTags            []archiveTerm
-	allCategories      []archiveTerm
-	termsReady         bool
-	calls, rows, scans int
+	postFields contentFields
+	articles   map[string]*publication.Article
+	blog       *publication.Blog
+	generation uint64
+	posts      []*publication.Article
+	byID       map[string]int
+	cache      map[postQuery]postResult
+	excerpts   map[string]string
+	notes      map[string]*vault.Entry
+	taxonomy   *archiveTaxonomy
+	ctx        context.Context
+	queryUsage
+	widgetUsage queryUsage
 }
 
 func (a *App) publicQuery() *PublicQuery {
@@ -230,11 +236,19 @@ func (a *App) publicQuery() *PublicQuery {
 	return newPublicQuery(a.publications.PublicSnapshot())
 }
 
+// publicQueryWithContext bounds plugin work in this render by the HTTP request.
+func (a *App) publicQueryWithContext(ctx context.Context) *PublicQuery {
+	q := a.publicQuery()
+	q.ctx = ctx
+	return q
+}
+
 func newPublicQuery(articles map[string]*publication.Article, blog *publication.Blog, generation uint64) *PublicQuery {
 	q := &PublicQuery{
 		articles: articles, blog: blog, generation: generation,
 		posts: publication.Published(articles), byID: make(map[string]int, len(articles)),
 		cache: make(map[postQuery]postResult), excerpts: make(map[string]string),
+		ctx: context.Background(),
 	}
 	for i, p := range q.posts {
 		q.byID[p.ID] = i
@@ -377,24 +391,34 @@ func (q *PublicQuery) list(f postQuery, remaining int) (postResult, error) {
 	return result, nil
 }
 
+type queryUsage struct{ calls, rows, scans int }
+
 func (q *PublicQuery) templateList(f postQuery) (postResult, error) {
+	return q.budgetedList(f, &q.queryUsage, queryUsage{maxTemplateQueries, maxQueryRows, maxQueryScans})
+}
+
+// Slots share cached results, but a cache miss never spends the layout's allowance.
+func (q *PublicQuery) widgetList(f postQuery) (postResult, error) {
+	return q.budgetedList(f, &q.widgetUsage, queryUsage{maxWidgetTemplateQueries, maxWidgetQueryRows, maxWidgetQueryScans})
+}
+
+func (q *PublicQuery) budgetedList(f postQuery, used *queryUsage, limit queryUsage) (postResult, error) {
 	if f.Limit < 1 || f.Limit > maxPostLimit {
 		return postResult{}, errors.New("查询数量必须在 1–100 之间")
 	}
-	// A layout, its fragments and the main list share this request's results.
 	if result, ok := q.cache[f]; ok {
 		return result, nil
 	}
-	if q.calls >= maxTemplateQueries {
-		return postResult{}, fmt.Errorf("模板查询超过 %d 次", maxTemplateQueries)
+	if used.calls >= limit.calls {
+		return postResult{}, fmt.Errorf("模板查询超过 %d 次", limit.calls)
 	}
-	if q.scans+len(q.posts) > maxQueryScans {
-		return postResult{}, fmt.Errorf("模板累计扫描超过 %d 篇文章", maxQueryScans)
+	if used.scans+len(q.posts) > limit.scans {
+		return postResult{}, fmt.Errorf("模板累计扫描超过 %d 篇文章", limit.scans)
 	}
-	q.calls++
-	q.scans += len(q.posts)
-	result, err := q.list(f, maxQueryRows-q.rows)
-	q.rows += len(result.Items)
+	used.calls++
+	used.scans += len(q.posts)
+	result, err := q.list(f, limit.rows-used.rows)
+	used.rows += len(result.Items)
 	return result, err
 }
 

@@ -30,7 +30,7 @@ func TestArticleCoverGrantAndImportIsolation(t *testing.T) {
 	const source = "---\npublicFields:\n  cover: {publishAttachment: unique.png}\n  sticky: true\n  summary: Published\n---\nHello"
 	writeMetadataNote(t, notes, "unique.png", string(coverPNG(t)))
 	writeMetadataNote(t, notes, name, source)
-	a, err := s.Set(v, name, true, nil, "", noteRevision(t, v, name))
+	a, _, err := s.SetWithChanges(v, name, true, nil, "", noteRevision(t, v, name))
 	if err != nil || a.CoverBlob == "" || len(a.Assets) != 0 {
 		t.Fatal(a, err)
 	}
@@ -43,7 +43,7 @@ func TestArticleCoverGrantAndImportIsolation(t *testing.T) {
 	}
 	for _, bad := range []string{"../unique.png", "missing.png", "alias.png", "post.md"} {
 		writeMetadataNote(t, notes, name, strings.Replace(source, "unique.png", bad, 1))
-		if err := s.Refresh(v, nil, "", nil); !errors.Is(err, ErrCover) {
+		if _, err := s.RefreshWithChanges(v, nil, "", nil); !errors.Is(err, ErrCover) {
 			t.Fatal(err)
 		}
 		if got := s.Snapshot()[name]; got != a || got.PublicCoverURL() != old {
@@ -51,7 +51,7 @@ func TestArticleCoverGrantAndImportIsolation(t *testing.T) {
 		}
 	}
 	writeMetadataNote(t, notes, name, "---\npublicFields: {sticky: bad}\n---\n")
-	if err := s.Refresh(v, nil, "", nil); !errors.Is(err, markdown.ErrPublicFields) {
+	if _, err := s.RefreshWithChanges(v, nil, "", nil); !errors.Is(err, markdown.ErrPublicFields) {
 		t.Fatal(err)
 	}
 	reopened, err := Open(data, notes)
@@ -59,7 +59,7 @@ func TestArticleCoverGrantAndImportIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeMetadataNote(t, notes, name, "---\ncover: unique.png\n---\nHello")
-	if err := s.Refresh(v, nil, "", nil); err != nil {
+	if _, err := s.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Snapshot()[name]; got.PublicCoverURL() != "" || got.Sticky || !got.Revised || got.Summary != "" {
@@ -78,7 +78,7 @@ func TestArticleCoverGrantAndImportIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Refresh(v, nil, "", nil); err != nil {
+	if _, err = s.RefreshWithChanges(v, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	got := s.Snapshot()[imported]

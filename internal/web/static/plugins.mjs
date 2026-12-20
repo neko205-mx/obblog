@@ -16,7 +16,19 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
   const reload = $("plugins-reload");
   const empty = $("plugins-empty");
   let data, drafts = new Map(), cards = new Map();
-  let visible = false, loading = false, saving = false;
+  let visible = false, loading = false, saving;
+
+  function newDraft(plugin) {
+    return {
+      authorized: Boolean(plugin.authorized), enabled: Boolean(plugin.enabled),
+      values: valuesCopy(plugin.values || defaultsFor(plugin.config)),
+      baseline: {
+        authorized: Boolean(plugin.authorized), enabled: Boolean(plugin.enabled),
+        values: valuesCopy(plugin.values || defaultsFor(plugin.config)),
+      },
+      secrets: {}, clearSecrets: new Set(), conflict: false, error: "",
+    };
+  }
 
   function draftDirty(draft) {
     const baseline = draft.baseline;
@@ -27,8 +39,7 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
   }
 
   const dirty = () => [...drafts.values()].some(draftDirty);
-  const locked = () => loading || saving;
-  const totalDirty = () => [...drafts.values()].filter(draftDirty).length;
+  const locked = () => loading || Boolean(saving);
 
   function error(message = "") {
     $("plugins-error").textContent = message;
@@ -45,7 +56,11 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
     container.hidden = !data;
     for (const [id, card] of cards) {
       const draft = drafts.get(id);
-      card.status.textContent = draft.conflict ? "版本冲突" : saving ? "保存中…" : draftDirty(draft) ? "尚未保存" : "已同步";
+      if (!draft) continue;
+      // A save locks only the submitted card. Other cards keep their drafts
+      // and can still be edited. Loading or refreshing locks the whole table.
+      card.controls.disabled = loading || saving === id;
+      card.status.textContent = draft.conflict ? "版本冲突" : saving === id ? "保存中…" : draftDirty(draft) ? "尚未保存" : "已同步";
       card.error.textContent = draft.error || "";
       card.error.hidden = !draft.error;
       card.save.disabled = locked() || draft.conflict || !draftDirty(draft);
@@ -58,27 +73,30 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
     sync();
   }
 
-  function cardFor(plugin, draft, state) {
-    const card = el("article", "plugin-card");
+  function fillCard(card, plugin, draft) {
+    card.replaceChildren();
     const bar = el("div", "plugin-card-bar");
     const heading = el("h3", "", plugin.name || plugin.id);
     const code = el("code", "", plugin.id);
     const version = el("span", "field-note", plugin.version ? `v${plugin.version}` : "");
-    bar.append(heading, code, version, state.status);
+    const status = el("span", "mode-badge", "已同步");
+    bar.append(heading, code, version, status);
     card.append(bar);
+    const error = el("p", "settings-error");
+    error.hidden = true;
     if (plugin.description) card.append(el("p", "field-note", plugin.description));
-
     if (plugin.error) {
       card.append(el("p", "settings-error", `插件清单无效：${plugin.error}`));
-      return card;
+      status.textContent = "不可用";
+      return;
     }
 
     const capabilities = plugin.capabilities || [];
     if (capabilities.length) {
-      const list = el("p", "field-note", `能力：${capabilities.map(item => `${item.label}（${item.kind} v${item.version}）`).join("、")}`);
-      card.append(list);
+      card.append(el("p", "field-note", `能力：${capabilities.map(item => `${item.label}（${item.kind} v${item.version}）`).join("、")}`));
     }
 
+    const controls = el("fieldset", "plugin-controls");
     const toggles = el("fieldset", "plugin-toggles");
     toggles.append(el("legend", "", "授权与启用"));
     const authorizeLabel = el("label", "plugin-toggle");
@@ -103,10 +121,10 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
     authorizeLabel.append(authorize, el("span", "", "我信任这个插件并授权它访问站点配置与数据"));
     enableLabel.append(enable, el("span", "", "启用插件（停用会停止进程，但保留配置、密钥和数据）"));
     toggles.append(authorizeLabel, enableLabel);
-    card.append(toggles);
+    controls.append(toggles);
 
     for (const field of plugin.config || []) {
-      card.append(contentInput(field, draft.values, el, () => changed(draft), false));
+      controls.append(contentInput(field, draft.values, el, () => changed(draft), false));
     }
 
     const secrets = plugin.secrets || [];
@@ -154,61 +172,32 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
         }
         box.append(row);
       }
-      card.append(box);
+      controls.append(box);
     }
 
     if (plugin.lastError) card.append(el("p", "field-note", `最近错误：${plugin.lastError}`));
 
     const actions = el("div", "settings-actions");
-    const button = el("button", "save-button", "保存插件设置");
-    button.type = "button";
-    button.disabled = locked() || draft.conflict || !draftDirty(draft);
-    button.onclick = () => save(plugin.id, draft);
-    actions.append(button);
-    card.append(actions);
-
-    state.save = button;
-    card.append(state.error);
-    return card;
+    const save = el("button", "save-button", "保存插件设置");
+    save.type = "button";
+    save.disabled = locked() || draft.conflict || !draftDirty(draft);
+    save.onclick = () => savePlugin(plugin.id, draft);
+    actions.append(save);
+    controls.append(actions);
+    card.append(controls);
+    card.append(error);
+    return { card, status, error, save, controls };
   }
 
-  function newDraft(plugin) {
-    return {
-      authorized: Boolean(plugin.authorized), enabled: Boolean(plugin.enabled),
-      values: valuesCopy(plugin.values || defaultsFor(plugin.config)),
-      baseline: {
-        authorized: Boolean(plugin.authorized), enabled: Boolean(plugin.enabled),
-        values: valuesCopy(plugin.values || defaultsFor(plugin.config)),
-      },
-      secrets: {}, clearSecrets: new Set(), conflict: false, error: "",
-    };
-  }
-
-  function render(keepDrafts = false, resetID = "") {
-    const previous = drafts;
-    cards = new Map();
-    drafts = new Map();
-    const nodes = [];
-    for (const plugin of data?.plugins || []) {
-      if (plugin.error) {
-        const state = { status: el("span", "field-note", "不可用"), error: el("p", "settings-error"), save: null };
-        state.error.hidden = true;
-        nodes.push(cardFor(plugin, null, state));
-        continue;
-      }
-      const draft = keepDrafts && plugin.id !== resetID && previous.has(plugin.id) ? previous.get(plugin.id) : newDraft(plugin);
+  function buildCard(plugin, card = el("article", "plugin-card")) {
+    if (plugin.error) {
+      fillCard(card, plugin, null);
+    } else {
+      const draft = newDraft(plugin);
       drafts.set(plugin.id, draft);
-      const state = {
-        status: el("span", "mode-badge", draft.conflict ? "版本冲突" : "已同步"),
-        error: el("p", "settings-error"),
-        save: null,
-      };
-      state.error.hidden = true;
-      cards.set(plugin.id, state);
-      nodes.push(cardFor(plugin, draft, state));
+      cards.set(plugin.id, fillCard(card, plugin, draft));
     }
-    container.replaceChildren(...nodes);
-    sync();
+    return card;
   }
 
   async function refresh() {
@@ -216,17 +205,19 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
     sync();
     error();
     try {
-      const result = await request(endpoint);
-      data = result;
-      render();
-      sync();
+      data = await request(endpoint);
+      drafts.clear();
+      cards.clear();
+      container.replaceChildren(...data.plugins.map(plugin => buildCard(plugin)));
+      const stats = $("plugins-events");
+      stats.hidden = !data.events;
+      if (data.events) {
+        const { delivered, failed, dropped } = data.events;
+        stats.textContent = `本次运行：插件处理成功 ${delivered} 次，失败 ${failed} 次；队列已满丢弃 ${dropped} 个事件。仅尽力投递，不代表文章总数。`;
+      }
     } catch (err) {
-      data = undefined;
-      drafts = new Map();
-      cards = new Map();
-      container.replaceChildren();
+      // A failed read has no replacement for the existing draft.
       error(err.message);
-      sync();
     } finally {
       loading = false;
       sync();
@@ -239,7 +230,7 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
     return refresh();
   }
 
-  async function save(id, draft) {
+  async function savePlugin(id, draft) {
     const plugin = data?.plugins?.find(item => item.id === id);
     if (!plugin || locked() || draft.conflict || !draftDirty(draft)) return;
     for (const value of Object.values(draft.secrets)) {
@@ -250,7 +241,7 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
       }
     }
     const secrets = Object.fromEntries(Object.entries(draft.secrets).filter(([, value]) => value !== ""));
-    saving = true;
+    saving = id;
     draft.error = "";
     sync();
     error();
@@ -262,15 +253,15 @@ export function initPlugins({ $, el, request, onChange = () => {} }) {
           values: draft.values, secrets, clearSecrets: [...draft.clearSecrets],
         },
       });
-      const index = data.plugins.findIndex(item => item.id === id);
-      if (index >= 0) data.plugins[index] = { ...plugin, ...updated };
-      saving = false;
-      render(true, id);
+      // Only this card was committed. Leave other cards and secret inputs intact.
+      if (updated.id !== id || !updated.revision) throw new Error("插件保存回执无效，请重新读取");
+      data.plugins[data.plugins.indexOf(plugin)] = updated;
+      buildCard(updated, cards.get(id).card);
     } catch (err) {
       draft.conflict = err.status === 409;
       draft.error = draft.conflict ? `${err.message} 草稿已保留，请先复制需要的修改，再重新读取。` : err.message;
     } finally {
-      saving = false;
+      saving = undefined;
       sync();
     }
   }

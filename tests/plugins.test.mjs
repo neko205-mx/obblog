@@ -64,7 +64,8 @@ function setup(t, initial = pluginView()) {
     else globalThis.window = originalWindow;
   });
   const nodes = new Map(), writes = [], requests = [];
-  let view = initial, handle;
+  let views = Array.isArray(initial) ? initial : [initial];
+  let handle;
   const el = (tag, className, textContent) => fakeElement(tag, className, textContent);
   const $ = id => {
     assert.ok(markup.includes(`id="${id}"`), `missing ${id}`);
@@ -75,29 +76,34 @@ function setup(t, initial = pluginView()) {
     $, el,
     request: async (path, options) => {
       requests.push({ path, method: options?.method || "GET" });
-      if (handle) return handle(options, view);
+      const id = path.split("/").pop();
+      const target = views.find(item => item.id === id) || views[0];
+      if (handle) return handle(options, views, target);
       if (options) {
-        writes.push(structuredClone(options.body));
-        const secretsSet = { ...(view.secretsSet || {}) };
+        writes.push({ id, body: structuredClone(options.body) });
+        const secretsSet = { ...(target.secretsSet || {}) };
         for (const key of options.body.clearSecrets || []) secretsSet[key] = false;
         for (const key of Object.keys(options.body.secrets || {})) secretsSet[key] = true;
-        view = { ...view, revision: `rev${writes.length + 1}`, authorized: options.body.authorized,
+        const updated = { ...target, revision: `rev-${id}-${writes.length}`, authorized: options.body.authorized,
           enabled: options.body.enabled, values: structuredClone(options.body.values), secretsSet };
-        return structuredClone(view);
+        views = views.map(item => item.id === id ? updated : item);
+        return structuredClone(updated);
       }
-      return { plugins: [structuredClone(view)], limits: { plugins: 32, dataBytes: 262144 } };
+      return { plugins: structuredClone(views), events: { delivered: 17, failed: 12, dropped: 23 }, limits: { plugins: 32, dataBytes: 262144 } };
     },
   });
   const list = () => $("plugins-list");
+  const cardFor = id => list().children.find(card => descendants(card).some(node => node.tag === "code" && node.textContent === id));
   const card = () => list().children[0];
   const controls = (root = card()) => descendants(root).filter(node => ["input", "select", "textarea"].includes(node.tag));
   const inputs = (root = card()) => descendants(root).filter(node => node.tag === "input");
   const buttons = (root = card()) => descendants(root).filter(node => node.tag === "button");
+  const fieldset = (root = card()) => descendants(root).find(node => node.tag === "fieldset" && node.className === "plugin-controls");
   const text = () => descendants(list()).map(node => node.textContent).join(" ");
   return {
-    $, plugins, writes, requests, el, inputs, controls, buttons, text, list, card,
+    $, plugins, writes, requests, el, inputs, controls, buttons, fieldset, text, list, card, cardFor,
     async load() { await plugins.showTab(true); },
-    setInitial(next) { view = next; },
+    setInitial(next) { views = Array.isArray(next) ? next : [next]; },
     failure(fn) { handle = fn; },
   };
 }
@@ -129,7 +135,7 @@ test("plugin drafts authorize, configure, keep secrets write-only, and save", as
   assert.equal(save.disabled, false);
   await save.onclick();
   assert.equal(ui.writes.length, 1);
-  const body = ui.writes[0];
+  const body = ui.writes[0].body;
   assert.equal(body.revision, "rev1");
   assert.equal(body.authorized, true);
   assert.equal(body.enabled, true);
@@ -204,10 +210,59 @@ test("clearing a configured plugin secret sends clearSecrets", async t => {
   assert.equal(secretInput.disabled, true);
   await ui.buttons().find(node => node.textContent === "保存插件设置").onclick();
   assert.equal(ui.writes.length, 1);
-  assert.deepEqual(ui.writes[0].clearSecrets, ["token"]);
-  assert.deepEqual(ui.writes[0].secrets, {});
+  assert.deepEqual(ui.writes[0].body.clearSecrets, ["token"]);
+  assert.deepEqual(ui.writes[0].body.secrets, {});
   const freshSecret = ui.inputs().find(node => node.type === "password");
   assert.equal(freshSecret.placeholder, "可选");
+});
+
+test("saving one plugin locks only that card and preserves other drafts", async t => {
+  const first = { ...pluginView(), id: "plugin-a" };
+  const second = { ...pluginView(), id: "plugin-b", name: "Second plugin", revision: "rev-b1" };
+  const ui = setup(t, [first, second]);
+  await ui.load();
+  const cardA = ui.cardFor("plugin-a");
+  const cardB = ui.cardFor("plugin-b");
+  const [authorizeA, enableA, labelA] = ui.controls(cardA);
+  authorizeA.checked = true;
+  authorizeA.onchange();
+  enableA.checked = true;
+  enableA.onchange();
+  labelA.value = "NEW_A";
+  labelA.oninput();
+  let resolveA, aBody;
+  ui.failure(options => {
+    aBody = structuredClone(options.body);
+    return new Promise(resolve => { resolveA = resolve; });
+  });
+  const saving = ui.buttons(cardA).find(node => node.textContent === "保存插件设置").onclick();
+  assert.equal(ui.fieldset(cardA).disabled, true, "the submitted card must be locked");
+  assert.equal(ui.fieldset(cardB).disabled, false, "other cards remain editable");
+  assert.equal(ui.buttons(cardB).find(node => node.textContent === "保存插件设置").disabled, true, "parallel saves wait");
+  const [, , labelB] = ui.controls(cardB);
+  labelB.value = "KEEP_B_DRAFT";
+  labelB.oninput();
+  assert.equal(ui.plugins.dirty, true);
+  assert.equal(ui.buttons(cardB).find(node => node.textContent === "保存插件设置").disabled, true, "saves are serialized");
+  resolveA(structuredClone({ ...first, revision: "rev-a1", authorized: true, enabled: true,
+    values: { ...first.values, label: "NEW_A" }, secretsSet: { token: true } }));
+  await saving;
+  ui.failure(null);
+  assert.equal(ui.fieldset(cardA).disabled, false);
+  assert.equal(ui.plugins.dirty, true, "plugin B still has an unsaved draft");
+  const freshLabelB = ui.controls(cardB)[2];
+  assert.equal(freshLabelB.value, "KEEP_B_DRAFT");
+  assert.match(descendants(ui.cardFor("plugin-b")).map(node => node.textContent).join(" "), /尚未保存/);
+  assert.equal(aBody.values.label, "NEW_A");
+  const bsave = ui.buttons(cardB).find(node => node.textContent === "保存插件设置");
+  assert.equal(bsave.disabled, false);
+  await bsave.onclick();
+  assert.equal(ui.writes.length, 1);
+  assert.equal(ui.writes[0].id, "plugin-b");
+  assert.equal(ui.writes[0].body.values.label, "KEEP_B_DRAFT");
+  assert.equal(ui.plugins.dirty, false);
+  // Saving B does not reset A's committed state.
+  assert.equal(ui.controls(cardA)[2].value, "NEW_A");
 });
 
 test("invalid plugin manifests show explicit errors and cannot be saved", async t => {
@@ -230,4 +285,25 @@ test("plugin settings markup exposes the plugins tab and reload behavior", async
   await ui.plugins.showTab(false);
   await ui.plugins.showTab(true);
   assert.ok(ui.requests.length > count, "returning to the plugins tab should refresh");
+});
+
+test("plugin directory reads lock all cards and keep unsaved input on failure", async t => {
+  const ui = setup(t, [pluginView(), { ...pluginView(), id: "other" }]);
+  await ui.load();
+  for (const n of [17,12,23]) assert.ok(ui.$("plugins-events").textContent.includes(String(n)));
+  const input = ui.controls()[2];
+  input.value = "retain";
+  input.oninput();
+  let reject;
+  ui.failure(() => new Promise((_, fail) => { reject = fail; }));
+  const loading = ui.$("plugins-reload").onclick();
+  await ui.plugins.showTab(false);
+  await ui.plugins.showTab(true);
+  assert.ok(ui.list().children.every(card => ui.fieldset(card).disabled));
+  reject(new Error("offline"));
+  await loading;
+  assert.ok(ui.list().children.every(card => !ui.fieldset(card).disabled));
+  assert.equal(ui.controls()[2].value, "retain");
+  assert.equal(ui.plugins.dirty, true);
+  assert.equal(ui.plugins.busy, false);
 });

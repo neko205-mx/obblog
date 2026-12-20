@@ -72,7 +72,7 @@ func TestPublicArchiveAndPostsAPI(t *testing.T) {
 	if strings.Contains(publicGet(a, "/api/posts").Body.String(), "DRAFT_TAG") {
 		t.Fatal("live draft changed the archive")
 	}
-	if _, err := a.publications.Set(a.vault, "first.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "first.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	result = decodePageResponse[response](t, publicGet(a, "/api/posts"), 200)

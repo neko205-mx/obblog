@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { initThemeSettings } from "../internal/web/static/theme-settings.mjs";
+import { contentInput, initThemeSettings } from "../internal/web/static/theme-settings.mjs";
 
 const read = (name) => readFileSync(new URL(`../internal/web/static/${name}`, import.meta.url), "utf8");
 const code = read("settings.js").split("// Public blog templates are independent of the workbench palette above.")[1].split("// General preferences")[0];
@@ -13,7 +13,7 @@ const themes = [
   { id: "broken", name: "Broken", error: "模板有误" },
 ];
 
-function setup(request, menus = { beginThemeChange: () => true, endThemeChange() {} }) {
+function setup(request, menus = { beginThemeChange: () => true, endThemeChange() {} }, widgets) {
   const nodes = new Map();
   const element = () => ({
     textContent: "", value: "", hidden: true, disabled: false, children: [],
@@ -32,6 +32,7 @@ function setup(request, menus = { beginThemeChange: () => true, endThemeChange()
   };
   const load = runInNewContext(`${code}\nloadBlogThemes`, {
     $: get, URLSearchParams, request, initThemeSettings, menus,
+    ...(widgets ? { widgets } : {}),
     alertAt(id, text = "") { Object.assign(get(id), { textContent: text, hidden: !text }); },
     el(tag, className, textContent) { return { ...element(), tag, className, textContent }; },
   });
@@ -293,4 +294,41 @@ test("changed declarations show a warning and can be explicitly saved without ed
   assert.deepEqual(writes, ["PUT"]);
   assert.doesNotMatch(ui.editor("state").textContent, /removedSetting/);
   assert.equal(ui.editor("save").disabled, true);
+});
+
+test("theme activation locks widgets like menus and unlocks when widget confirmation is cancelled", async () => {
+  const events = [];
+  let allowWidgets = false;
+  const widgets = {
+    busy: false, dirty: true,
+    beginThemeChange: () => { events.push("widgets-begin"); return allowWidgets; },
+    endThemeChange: ok => events.push(`widgets-end:${ok}`),
+  };
+  const menus = { beginThemeChange: () => { events.push("menus-begin"); return true; }, endThemeChange: ok => events.push(`menus-end:${ok}`) };
+  const ui = setup(async (_url, options) => {
+    if (options?.method) events.push("post");
+    return { active: "default", effective: "default", themes };
+  }, menus, widgets);
+  await ui.load();
+  ui.choose("journal");
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["menus-begin", "widgets-begin", "menus-end:false"]);
+  allowWidgets = true;
+  await ui.get("enable").onclick();
+  assert.deepEqual(events, ["menus-begin", "widgets-begin", "menus-end:false", "menus-begin", "widgets-begin", "post", "menus-end:true", "widgets-end:true"]);
+});
+
+test("integer number fields use step 1 while ordinary settings keep decimal steps", () => {
+  const el = (tag, className, textContent = "") => ({
+    tag, className, textContent, children: [], value: "", checked: false, step: "any", type: "",
+    append(...children) { this.children.push(...children); },
+    setAttribute(name, value) { this[name] = value; },
+    setCustomValidity(message) { this.validationMessage = message; },
+  });
+  const values = { count: 3, size: 16.5 };
+  const integer = contentInput({ id: "count", label: "篇数", type: "number", integer: true, default: 5 }, values, el, () => {}, false);
+  assert.equal(integer.children[1].type, "number");
+  assert.equal(integer.children[1].step, "1");
+  const decimal = contentInput({ id: "size", label: "字号", type: "number", default: 16 }, values, el, () => {}, false);
+  assert.equal(decimal.children[1].step, "any");
 });

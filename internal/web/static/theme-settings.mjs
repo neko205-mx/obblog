@@ -41,7 +41,7 @@ export function contentInput(field, values, el, changed, allowThemeAsset = false
     input.setAttribute("role", "switch");
   } else if (type === "number") {
     input.type = "number";
-    input.step = "any";
+    input.step = field.integer ? "1" : "any";
     input.required = true;
     if (field.min != null) input.min = field.min;
     if (field.max != null) input.max = field.max;

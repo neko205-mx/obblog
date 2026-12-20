@@ -12,12 +12,19 @@ import (
 )
 
 type widgetEditorResponse struct {
-	Theme    string                                  `json:"theme"`
-	Revision string                                  `json:"revision"`
-	Areas    []widgetArea                            `json:"areas"`
-	Widgets  map[string][]publication.WidgetInstance `json:"widgets"`
-	Catalog  []widgetTypeDef                         `json:"catalog"`
-	Limits   map[string]int                          `json:"limits"`
+	Active         string                                  `json:"active"`
+	Effective      string                                  `json:"effective"`
+	FallbackReason string                                  `json:"fallbackReason"`
+	Theme          string                                  `json:"theme"`
+	Revision       string                                  `json:"revision"`
+	Areas          []widgetArea                            `json:"areas"`
+	Widgets        map[string][]publication.WidgetInstance `json:"widgets"`
+	Catalog        []widgetTypeDef                         `json:"catalog"`
+	Warnings       []string                                `json:"warnings"`
+	Unavailable    map[string]string                       `json:"unavailable"`
+	RuntimeErrors  map[string]string                       `json:"runtimeErrors"`
+	Usage          map[string]int                          `json:"usage"`
+	Limits         map[string]int                          `json:"limits"`
 }
 
 func installThemes(t *testing.T, data string) {
@@ -77,14 +84,14 @@ func TestWidgetsSharedAcrossThemes(t *testing.T) {
 			},
 		},
 	}
-	saved := decodePageResponse[widgetEditorResponse](t, editRequest(h, "PUT", "/admin/api/widgets", body), 200)
+	saved := decodePageResponse[widgetEditorResponse](t, editRequest(h, "PUT", "/admin/api/widgets?theme="+initial.Theme, body), 200)
 	if saved.Revision == initial.Revision || len(saved.Widgets["sidebar"]) != 3 || saved.Widgets["sidebar"][0].Title != "关于我 <b>" {
 		t.Fatalf("saved widgets: %+v", saved)
 	}
 	if _, _, err := a.publications.Widgets(); err != nil {
 		t.Fatal(err)
 	}
-	if w := editRequest(h, "PUT", "/admin/api/widgets", body); w.Code != http.StatusConflict {
+	if w := editRequest(h, "PUT", "/admin/api/widgets?theme="+initial.Theme, body); w.Code != http.StatusConflict {
 		t.Fatalf("stale widgets accepted: %d %s", w.Code, w.Body.String())
 	}
 	for name, patch := range map[string]func(map[string]any){
@@ -98,7 +105,7 @@ func TestWidgetsSharedAcrossThemes(t *testing.T) {
 	} {
 		input := map[string]any{"revision": saved.Revision, "theme": "plain-journal"}
 		patch(input)
-		if w := editRequest(h, "PUT", "/admin/api/widgets", input); w.Code != http.StatusBadRequest {
+		if w := editRequest(h, "PUT", "/admin/api/widgets?theme="+initial.Theme, input); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s accepted: %d %s", name, w.Code, w.Body.String())
 		}
 	}
@@ -164,7 +171,7 @@ func TestWidgetFailureIsolationAndExplicitErrors(t *testing.T) {
 	body := map[string]any{"revision": initial.Revision, "theme": "paper-notes", "widgets": map[string]any{
 		"sidebar": []any{map[string]any{"id": "w-author", "type": "author", "title": "About", "settings": map[string]any{"bio": "WIDGET_BODY"}}},
 	}}
-	decodePageResponse[widgetEditorResponse](t, editRequest(h, "PUT", "/admin/api/widgets", body), 200)
+	decodePageResponse[widgetEditorResponse](t, editRequest(h, "PUT", "/admin/api/widgets?theme="+initial.Theme, body), 200)
 	if w := editRequest(h, "POST", "/admin/api/themes", map[string]string{"id": "paper-notes"}); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
@@ -225,7 +232,7 @@ func TestBuiltinThemeWidgetSlots(t *testing.T) {
 		"footer":     []any{map[string]any{"id": "w-footer", "type": "author", "title": "Footer widget", "settings": map[string]any{"name": "Footer Author", "bio": "FOOTER_BIO"}}},
 		"post.after": []any{map[string]any{"id": "w-after", "type": "tag-cloud", "title": "Tags", "settings": map[string]any{"limit": 5}}},
 	}}
-	decodePageResponse[widgetEditorResponse](t, editRequest(h, "PUT", "/admin/api/widgets", body), 200)
+	decodePageResponse[widgetEditorResponse](t, editRequest(h, "PUT", "/admin/api/widgets?theme="+initial.Theme, body), 200)
 	index := publicGet(a, "/").Body.String()
 	if !strings.Contains(index, "site-widgets-footer") || !strings.Contains(index, "Footer Author") || !strings.Contains(index, "FOOTER_BIO") {
 		t.Fatal("builtin footer slot missing")

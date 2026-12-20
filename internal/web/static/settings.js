@@ -559,8 +559,11 @@ $("blog-template-enable").onclick = async () => {
   const theme = selectedBlogTheme();
   if (!theme || theme.error || themeLoading || themeSaving || themeSettings.busy || themeSettings.dirty || theme.id === themeCatalog.active) return;
   if (menus.busy || (typeof widgets !== "undefined" && widgets.busy)) { alertAt("blog-template-error", "菜单或小工具正在读写，请稍候再启用主题。"); return; }
-  if (typeof widgets !== "undefined" && widgets.dirty && !window.confirm("启用其他主题将丢弃未保存的小工具修改，是否继续？")) return;
   if (!menus.beginThemeChange()) return;
+  if (typeof widgets !== "undefined" && !widgets.beginThemeChange()) {
+    menus.endThemeChange(false);
+    return;
+  }
   let activated = false;
   const id = theme.id;
   themeSettings.close();
@@ -572,7 +575,7 @@ $("blog-template-enable").onclick = async () => {
   finally {
     themeSaving = false;
     menus.endThemeChange(activated);
-    if (activated && typeof widgets !== "undefined") widgets.themeChanged();
+    if (typeof widgets !== "undefined") widgets.endThemeChange(activated);
     renderBlogThemeSelection();
   }
 };

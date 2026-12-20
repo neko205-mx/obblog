@@ -176,7 +176,7 @@ func TestPublicSearchCacheHit(t *testing.T) {
 			t.Fatal("index not reused", err)
 		}
 	}
-	if _, err := a.publications.Set(a.vault, "query-0.md", false, nil, "", ""); err != nil {
+	if _, _, err := a.publications.SetWithChanges(a.vault, "query-0.md", false, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	next, err := a.searchDocuments(t.Context())

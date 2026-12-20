@@ -7,12 +7,6 @@ import (
 	"obblog/internal/vault"
 )
 
-// SetPublishedBatch updates existing records in a single store transaction.
-func (s *Store) SetPublishedBatch(v *vault.Vault, paths []string, enabled bool) (int, error) {
-	changed, _, err := s.SetPublishedBatchWithChanges(v, paths, enabled)
-	return changed, err
-}
-
 // SetPublishedBatchWithChanges returns one event payload per toggled copy.
 func (s *Store) SetPublishedBatchWithChanges(v *vault.Vault, paths []string, enabled bool) (int, []ArticleChange, error) {
 	s.mu.Lock()
@@ -43,7 +37,7 @@ func (s *Store) SetPublishedBatchWithChanges(v *vault.Vault, paths []string, ena
 			if snapshot.Files[path] == nil {
 				return 0, nil, fs.ErrNotExist
 			}
-			copy, err := s.copy(v, snapshot, previous, "")
+			copy, err := s.copy(v, snapshot, previous, "", s.articles)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -65,12 +59,6 @@ func (s *Store) SetPublishedBatchWithChanges(v *vault.Vault, paths []string, ena
 		return 0, nil, err
 	}
 	return changed, changes, nil
-}
-
-// SetPublishedDate changes the date without altering availability or content.
-func (s *Store) SetPublishedDate(path string, date time.Time) (*Article, error) {
-	article, _, err := s.SetPublishedDateWithChanges(path, date)
-	return article, err
 }
 
 func (s *Store) SetPublishedDateWithChanges(path string, date time.Time) (*Article, []ArticleChange, error) {

@@ -85,7 +85,7 @@ func (s *Store) ImportExternalNotes(v *vault.Vault, site string, notes []ImportN
 		article, err := s.copySource(v, nil, &Article{
 			ID: hex.EncodeToString(id), Path: note.Path, PublishedAt: note.PublishedAt.UTC(), UpdatedAt: note.PublishedAt.UTC(),
 			ExternalImport: true, TypechoSite: site, TypechoID: note.ID,
-		}, raw)
+		}, raw, nil)
 		if err != nil {
 			return nil, err
 		}

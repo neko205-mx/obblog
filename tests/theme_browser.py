@@ -27,6 +27,18 @@ def fixtures(data):
               return () => window.trace.push('leave:NAME');
             }
         '''.replace('NAME', name))
+    # Both archive sheets affect the old page if activated before the swap.
+    styles = {
+        'common.css': 'header {position:fixed} main#content {width:1060px; min-height:2600px}',
+        'early.css': 'main#content {width:980px}',
+        'archive.css': 'main#content {width:920px} #tags {margin-top:900px; scroll-margin-top:0}',
+    }
+    for index, (name, css) in enumerate(styles.items()):
+        (paper / 'assets' / name).write_text(css)
+        resource = {'type': 'style', 'path': name}
+        if name != 'common.css':
+            resource['views'] = ['archive']
+        theme['resources'].insert(index, resource)
     theme['resources'].insert(0, {'type': 'module', 'path': 'first.mjs'})
     theme['resources'].insert(1, {'type': 'module', 'path': 'missing.mjs'})
     theme['resources'].append({'type': 'module', 'path': 'last.mjs'})
@@ -47,7 +59,7 @@ def fixtures(data):
 
 
 @asynccontextmanager
-async def delayed_save(page, path):
+async def delayed_response(page, path):
     # Hold back a real successful reply, not the request or a simulated timeout.
     arrived, release = asyncio.Event(), asyncio.Event()
 
@@ -73,7 +85,7 @@ async def editors(context):
     await area.locator('.widget-add button').click()
     title = area.locator('.widget-card input').first
     await title.fill('committed')
-    async with delayed_save(page, '/admin/api/widgets') as arrived:
+    async with delayed_response(page, '/admin/api/widgets') as arrived:
         await page.locator('#widgets-save').click()
         await arrived()
         await expect(title).to_be_disabled()
@@ -99,7 +111,7 @@ async def editors(context):
     cards = page.locator('#plugins-list .plugin-card')
     one, two = cards.nth(0), cards.nth(1)
     await one.locator('input[type=text]').fill('source A')
-    async with delayed_save(page, '/admin/api/plugins/one') as arrived:
+    async with delayed_response(page, '/admin/api/plugins/one') as arrived:
         await one.locator('.save-button').click()
         await arrived()
         await expect(one.locator('input[type=password]')).to_be_disabled()
@@ -141,20 +153,92 @@ async def navigation(browser, base, context):
           player === document.querySelector('audio') && prefs[0] === document.documentElement.dataset.theme &&
           prefs[1] === document.documentElement.style.cssText''')
 
-    await page.locator('a[href="/archives"]').first.click()
+    archive_css = '/theme-assets/paper-notes/archive.css'
+    await page.evaluate('''() => {
+      const common = [...document.querySelectorAll('link[rel=stylesheet]')];
+      window.badFrames = [];
+      function sample() {
+        const width = document.querySelector('main').offsetWidth;
+        const fixed = getComputedStyle(document.querySelector('header')).position === 'fixed';
+        const intact = common.every(link => link.isConnected && link.sheet);
+        if (!intact || !fixed || width !== (document.body.id === 'archive' ? 920 : 1060)) {
+          badFrames.push({width, fixed, intact, path: location.pathname});
+        }
+      }
+      document.addEventListener('page:loaded', sample);
+      requestAnimationFrame(function frame() { sample(); requestAnimationFrame(frame); });
+      window.scrollTo({top: 320, behavior: 'instant'});
+    }''')
+    async with delayed_response(page, archive_css) as arrived:
+        await page.locator('a[href="/archives"]').first.click()
+        await arrived()
+        await page.wait_for_function('document.querySelector(\'link[href$="/early.css"]\')?.sheet != null')
+        await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+        snapshot = await page.evaluate('[location.pathname, scrollY, trace, badFrames]')
+        assert snapshot == ['/', 320, expected, []], snapshot
     await check('archive')
+    assert await page.evaluate('scrollY') == 0
     await page.go_back()
     await check('index')
+    assert await page.evaluate('scrollY') == 320
     await page.go_forward()
     await check('archive')
     await page.locator('a[href="/archives#tags"]').click()
     await page.wait_for_url('**/archives#tags')
+    await check_anchor(page)
     assert await page.evaluate('window.trace') == expected
+    assert await page.evaluate('badFrames') == []
     native = await browser.new_page(base_url=base, java_script_enabled=False)
     await native.goto('/')
     await native.locator('a[href="/archives"]').first.click()
     await expect(native.locator('body#archive.listing')).to_have_count(1)
     print('PASS independent modules, cleanup, back/forward, body, anchor, preferences, player, no JS')
+
+
+async def check_anchor(page):
+    await page.wait_for_function('''() => Math.abs(document.getElementById('tags').getBoundingClientRect().top -
+      parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)) <= 1''')
+
+
+async def navigation_edges(context):
+    page = await context.new_page()
+    await page.goto('/')
+    await page.wait_for_function('window.OBTheme')
+    archive_css = '/theme-assets/paper-notes/archive.css'
+    async with delayed_response(page, archive_css) as arrived:
+        await page.evaluate('() => { window.first = OBTheme.navigate("/archives"); }')
+        await arrived()
+        assert await page.evaluate('OBTheme.navigate("/?page=1")')
+        assert not await asyncio.wait_for(page.evaluate('window.first'), 3)
+        await expect(page.locator('link[href$="/archive.css"], link[href$="/early.css"]')).to_have_count(0)
+    assert await page.evaluate('location.search') == '?page=1'
+    assert await page.evaluate('OBTheme.navigate("/archives#tags")')
+    await check_anchor(page)
+
+    # Reverse two active sheets with competing declarations in the target HTML.
+    async def reorder(route):
+        response = await route.fetch()
+        html = (await response.text()).replace('/early.css', '/swap.css').replace('/archive.css', '/early.css')
+        html = html.replace('/swap.css', '/archive.css').replace(
+            '</head>', '<style media="print">main#content {width:800px}</style></head>')
+        await route.fulfill(response=response, body=html)
+
+    await page.route('**/archives?page=1', reorder, times=1)
+    assert await page.evaluate('OBTheme.navigate("/archives?page=1")')
+    assert await page.evaluate('document.querySelector("main").offsetWidth') == 980
+    await page.emulate_media(media='print')
+    assert await page.evaluate('document.querySelector("main").offsetWidth') == 800
+    await page.emulate_media(media='screen')
+
+    assert await page.evaluate('OBTheme.navigate("/")')
+    await page.route('**' + archive_css, lambda route: route.abort(), times=1)
+    async with page.expect_request(lambda r: r.is_navigation_request() and r.url.endswith('/archives')):
+        await page.locator('a[href="/archives"]').first.click()
+    await page.wait_for_url('**/archives')
+    await page.wait_for_function('window.OBTheme')
+    assert await page.evaluate('window.trace') == ['first:archive', 'last:archive']
+    assert await page.evaluate('document.querySelector("main").offsetWidth') == 920
+    print('PASS canceled navigation, cross-page anchor, stylesheet order and native fallback')
 
 
 async def run(base, notes):
@@ -172,6 +256,7 @@ async def run(base, notes):
             assert response.ok, await response.text()
         await editors(context)
         await navigation(browser, base, context)
+        await navigation_edges(context)
         assert not errors, errors
         await browser.close()
 

@@ -9,7 +9,7 @@ cp -R examples/themes/plain-journal data/themes/
 
 容器部署时将整个主题目录复制到容器的 `/data/themes/`。可参考 [Plain Journal](../examples/themes/plain-journal/theme.json) 的独立页面模板和 [Paper Notes](../examples/themes/paper-notes/theme.json) 的归档页。
 
-本文只说明当前可用的接口。后续开发任务与 Sakura 验收清单见[主题开发框架计划](theme-framework-plan.md)。
+本文只说明当前可用的接口。阶段与 Sakura 验收清单见[主题开发框架计划](theme-framework-plan.md)，已知问题及建议见[整合审计](theme-framework-review.md)。
 
 ## 主题设置
 
@@ -180,7 +180,7 @@ export function mount({ root, signal, config, query, navigate }) {
 }
 ```
 
-内置区域 ID 包括 `head`、`post.before`、`post.after`、`sidebar`、`footer`、`body.end`，也可以声明其他 ID。区域只是位置，不会自动注入；主题在模板中调用 `.Slot`：
+内置区域 ID 包括 `head`、`post.before`、`post.after`、`sidebar`、`footer`、`body.end`，也可以声明其他 ID。区域不会自动插入页面，是否输出由模板决定。当前服务端会在执行布局之前构造所有已声明区域的组件，即使某页未使用该区域，也可能执行查询或调用插件。主题在模板中调用 `.Slot`：
 
 | 区域 | 主题常用调用位置 | 说明 |
 | --- | --- | --- |
@@ -212,7 +212,7 @@ export function mount({ root, signal, config, query, navigate }) {
 {{template "widget-list" (.Slot "post.after")}}
 ```
 
-点号区域 ID 也可以直接写 `.Widgets.sidebar`；`head`、`post.before` 等用 `{{template "widget-list" (.Slot "post.before")}}` 或 `{{range index .Widgets "post.before"}}`。区域顺序由模板调用顺序决定，同一区域内按后台保存顺序输出。
+建议统一使用 `.Slot "区域 ID"`。当前也可以用 `.Widgets.sidebar` 读取简单名称；带点号或连字符的 ID 请用 `.Slot "post.before"` 或 `index .Widgets "post.before"`，不要写成 `.Widgets.post.before`。
 
 组件数据都是结构化值，模板自行决定标记和样式：
 
@@ -230,7 +230,13 @@ export function mount({ root, signal, config, query, navigate }) {
 - 标签云和分类列表只统计已上线文章，按文章数排序。
 - 图片只接受站点图片或 HTTPS 地址，不接受主题包内路径，因为组件属于站点、会被其他主题复用。
 - 单个组件读取或查询失败时只隐藏该组件，正文和其他区域继续渲染。小工具配置文件损坏时后台明确报错，公开页仍保留正文；修复前不会重置或覆盖文件。
-- 后台「小工具」页复用主题设置表单控件：添加组件、上移、下移、删除、填写标题与参数，最后整体保存。过期修订返回冲突并保留草稿；保存失败不会写入任何组件。组合保存在发布目录的 `widgets.json`，按站点隔离；切换主题不会删除其他区域的数据。后台编辑的是当前生效主题声明的区域。
+- 在后台「小工具」页添加、排序、删除组件，填写标题和参数，最后整体保存。每个主题最多声明 16 个区域，每区最多 8 个组件，后台保存时全站合计最多 32 个组件，其他主题保留的组件也计入。最近文章填 1–20 的整数，标签和分类数量填 1–50 的整数。组合按站点保存在发布目录的 `widgets.json`。
+
+**编辑注意事项**
+
+- 保存完成前先不要继续编辑。收到 409 时草稿仍在，请先保留修改再重新读取。若返回 500 或连接中断，先核对站点和已保存配置，再决定是否重试；错误响应不一定表示旧配置未变。
+- 在其他标签页切换主题后，先保留草稿，再重新读取小工具。不同主题可能共享同一区域。检查展示效果时也请查看归档和 404：当前回退到内置布局的页面可能显示内置主题的页脚组件。
+- 主题清单失效时公开页面可回退到内置主题；若小工具页仍提示主题不可用，请先修复清单或在「外观」明确启用可用主题。
 
 ## 插件依赖与插件组件
 
@@ -247,7 +253,7 @@ export function mount({ root, signal, config, query, navigate }) {
 }
 ```
 
-每项包含插件 `id`、能力 `capability`、最低能力版本 `version` 和必填布尔值 `required`，最多 16 项。启用主题时，缺少必需插件（未安装、清单无效、未授权、已停用或能力版本不足）会拒绝启用并说明原因；`required: false` 的依赖缺失不影响启用。扫描、模板校验、主题预览和启用主题都不会启动插件进程。
+每项包含插件 `id`、能力 `capability`、最低能力版本 `version` 和必填布尔值 `required`，最多 16 项。启用主题时，缺少必需插件（未安装、清单无效、未授权、已停用或能力版本不足）会拒绝启用并说明原因；`required: false` 的依赖缺失不影响启用。扫描、模板校验、服务端预览和启用前的依赖检查本身不调用插件。主题切换提交后，已启用且订阅相应事件的插件可被异步调用。
 
 已安装插件的 `cards.list` 能力会作为小工具类型 `plugin:<插件ID>:<能力ID>` 出现在后台「小工具」目录中。主题模板读取小工具时使用 `.Cards` 列表，每项有 `Title`、`URL`、`Image`、`Meta`，均按纯文本转义：
 
@@ -255,7 +261,7 @@ export function mount({ root, signal, config, query, navigate }) {
 {{range .Cards}}<li>{{with .Image}}<img src="{{.}}" alt="" loading="lazy">{{end}}{{if .URL}}<a href="{{.}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}{{with .Meta}}<small>{{.}}</small>{{end}}</li>{{end}}
 ```
 
-插件未授权、已停用、崩溃、超时或返回无效数据时，小工具自动隐藏并保留正文和其他组件；预览不启动插件。后台会提示已保存但不可用的插件组件，便于删除或等待插件恢复。两个示例主题都声明了 `local-playlist` 的可选依赖并使用 `.Cards`，见 [Plain Journal](../examples/themes/plain-journal/partials/chrome.html) 和 [Paper Notes](../examples/themes/paper-notes/partials/chrome.html)。
+插件未授权、已停用、崩溃、超时或返回无效数据时，小工具自动隐藏并保留正文和其他组件；服务端预览会跳过插件卡片。若公开页缺少卡片，请到「插件」核对授权、启用状态和最近错误；不要仅因预览缺少卡片而删除配置。两个示例主题都声明了 `local-playlist` 的可选依赖并使用 `.Cards`，见 [Plain Journal](../examples/themes/plain-journal/partials/chrome.html) 和 [Paper Notes](../examples/themes/paper-notes/partials/chrome.html)。
 
 ## 主题事件
 
@@ -273,7 +279,9 @@ export function mount({ root, signal, config, query, navigate }) {
 | `page.updated` | 独立页短地址 | 页面修订 |
 | `page.removed` | 独立页短地址 | 删除前修订 |
 
-事件字段为 `id`、`type`、`resourceId`、`revision` 和 `occurredAt`。启用主题先发送旧主题的 `theme.deactivated`，提交成功后发送新主题的 `theme.activated`；保存失败、校验失败和重复启用同一主题都不发送成功事件。发布、更新和下线只在发布副本真正变化后发送，私有 YAML、注释、重命名或不改变公开内容的刷新不发送更新事件。接收方按 `id` 去重重复投递，并可用 `resourceId` 与 `revision` 判断自己是否已处理过同一状态。
+事件字段为 `id`、`type`、`resourceId`、`revision` 和 `occurredAt`。主题切换成功提交后，先发送旧主题的 `theme.deactivated`，再发送新主题的 `theme.activated`。校验或存储失败、重复启用同一主题均不发送切换事件。独立页修改短地址时，`page.updated` 使用新短地址。
+
+文章事件按发布副本的修订变化判断。当前 Typecho 导入不会发送 `post.published`，仅更换正文中同文案的站内链接目标也可能不产生 `post.updated`。不要把插件收到的事件次数当作站点文章总数；需要核对现状时使用[公开查询](publishing.md#公开查询与搜索)。
 
 ## 文章查询与分页
 

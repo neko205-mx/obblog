@@ -1,12 +1,14 @@
 # OB Vault 主题开发框架计划
 
-**状态：M1–M7 已实现。** 本文记录开发任务和验收标准。当前可用能力见[博客主题](themes.md)、[独立插件](plugins.md)，内容公开规则见[发布与导入](publishing.md)。
+**状态：M1–M7 已合并到本地汇总分支，整合修正待完成。** 阶段记录不等于全部边界场景已验收。详见[整合审计与修改建议](theme-framework-review.md)。当前可用能力见[博客主题](themes.md)、[独立插件](plugins.md)，内容公开规则见[发布与导入](publishing.md)。
 
 目标是让作者不改 Go 主程序，就能开发带独立设置、内容查询、功能页面和浏览器交互的主题。以 [Sakura 3.4.0（9a7a597）](https://github.com/mashirozx/sakura/tree/9a7a597ac18219bf4202b76c150bec6c16664b7c) 为验收样例，借鉴 WordPress、Typecho 的开发方式，不实现 PHP 兼容层，也不在核心里增加 Sakura 专用分支。
 
 ## 开发进度（2026-12-20）
 
-**M1–M7 已完成。** 本次记录对应 `feat/theme-plugins-m7` 的代码提交 `b6fc2f0`，它从汇总分支 `integration/theme-framework` 的 `276e400` 出发。`main` 仍在 `8d8742a`，仅包含 M1；M2–M7 已在本地汇总，未推送远端。阶段分支验收后合回汇总分支；按下方规则，最终合入 `main` 前在汇总分支执行完整回归。
+**整合基线：`integration/theme-framework` @ `5815f7b`。** M6 在 `276e400` 合入，M7 的实现 `b6fc2f0` 和验收文档 `9f51aaf` 随后合入。复核时本地 `main` 在 `8d8742a`（M1）。`feat/theme-widgets-m6` 的 `befc3ba` 不包含插件，不能代表完整框架。
+
+开始复核前先用 `git worktree list` 找到汇总工作树，在该目录执行 `git status -sb` 和 `git log -1 --oneline`。可用 `git merge-base --is-ancestor b6fc2f0 HEAD` 确认当前版本包含 M7 实现（退出码 0 表示包含）。
 
 | 已完成工作 | 提交 | 交付结果 |
 | --- | --- | --- |
@@ -20,9 +22,11 @@
 | M6 小工具与插槽 | `86464d3` | 主题区域的站点组合、四个内置组件、结构化插槽、后台编辑器和提交后业务事件 |
 | M7 独立插件 | `b6fc2f0` | 独立进程插件运行时、能力与主题依赖、授权与配置密钥隔离、事件订阅、受控存储、命名空间 API、插件卡片小工具和示例歌单插件 |
 
-**当前验收结果**：`b6fc2f0` 通过 `go test -race ./...`、`go vet ./...` 和 `node --test tests/*.test.mjs`（71 项通过）。单域名 Firefox 验收见下方 M5 记录；M6 的组件复用、失败隔离和事件测试见下方 M6 记录；M7 的故障注入、资源限额和换主题持久化结果见下方 M7 记录。两个示例主题为 [Plain Journal](../examples/themes/plain-journal/theme.json) 和 [Paper Notes](../examples/themes/paper-notes/theme.json)，示例插件为 [local-playlist](../examples/plugins/local-playlist/plugin.json)，并非 Sakura 完整移植。
+**阶段验收记录**：`b6fc2f0` 通过 `go test -race ./...`、`go vet ./...` 和 `node --test tests/*.test.mjs`（71 项通过）。单域名 Firefox 验收见下方 M5 记录；M6 的组件复用、失败隔离和事件测试见下方 M6 记录；M7 的故障注入、资源限额和换主题持久化结果见下方 M7 记录。两个示例主题为 [Plain Journal](../examples/themes/plain-journal/theme.json) 和 [Paper Notes](../examples/themes/paper-notes/theme.json)，示例插件为 [local-playlist](../examples/plugins/local-playlist/plugin.json)，并非 Sakura 完整移植。
 
 ### 精简前后性能对照
+
+以下测量早于 M6、M7，不能用来估算小工具和插件的开销。新的对照场景见[维护与性能](theme-framework-review.md#p3-维护与性能)。
 
 同一台机器、Go 1.25、单核运行，每套主题使用 25 篇 Markdown 文章和 1 个普通独立页。下表为本地 Go HTTP 处理器预热后三轮基准的中位数，单位为毫秒。搜索使用 `/api/search?q=Intro`，只测索引命中，不含首次建索引、网络传输或浏览器渲染。
 
@@ -37,8 +41,15 @@
 
 ### 下一步
 
-- **M7 已完成**：只读歌单/追番卡片、主题可选与必需依赖、站点授权和停用、配置/密钥/数据隔离、事件订阅、受控存储、公开命名空间 API 与故障降级均已实现并测试，详见[独立插件](plugins.md)。
-- 完整评论、点赞、阅读计数等业务服务以及定时任务调度另行立项，可继续使用同一插件协议、受控存储、事件订阅和命名空间 API，不写入主题包。
+本轮不再重复实现 M7。`5815f7b` 的三项常规检查通过（Go 竞态测试命中缓存，前端 71 项），但补充夹具复现了原套件未覆盖的行为。以下是待办，不是发布说明：
+
+- [ ] **先保证保存结果可信。** [01–03](theme-framework-review.md#p1-保存草稿与切换)：避免返回失败后内容已生效，保护小工具与插件表单的后续输入，识别主题切换后的旧草稿。
+- [ ] **修正组件编辑。** [04–07](theme-framework-review.md#p2-组件和插件表单)：处理空区域与配额、无参数卡片、不可用提示及整数限制。
+- [ ] **限制页面实际执行的工作。** [08–09](theme-framework-review.md#p2-渲染与回退)：按需解析插槽，跨回退共用调用预算，统一可编辑和实际显示的区域。
+- [ ] **补全提交事件。** [10–12](theme-framework-review.md#p2-发布与插件事件)：核对公开链接、Typecho 导入、短地址变更及异步投递语义。
+- [ ] **再做精简与回归。** [维护与性能](theme-framework-review.md#p3-维护与性能)：用相同夹具对比优化前后，补充真实浏览器测试。
+
+完整评论、点赞、阅读计数和定时任务调度另行立项。业务数据归站点所有，不写入主题包。
 
 ### 分支与交付
 
@@ -86,7 +97,7 @@
 | M6 小工具与钩子 | M1–M4，交互组件依赖 M5 | 可组合侧栏、插槽、内容扩展和事件 | 5–10 |
 | M7 独立插件 | M6、运行时选型评审 | 可单独安装、授权、停用的业务扩展原型 | 15–30+ |
 
-M1–M4 构成无脚本也可用的模板框架；M5 完成首轮交互主题目标。估算含基础测试、文档和示例，不含完整移植 Sakura、实现完整评论系统或运营插件市场。M7 先验证插件运行方案，再重估工期。
+M1–M4 构成无脚本也可用的模板框架；M5 完成首轮交互主题目标。估算含基础测试、文档和示例，不含完整移植 Sakura、实现完整评论系统或运营插件市场。表中工期是立项时的估算；M7 的实际运行时选择和验收范围见下方记录。
 
 ### M1 · 主题设置与预览
 
@@ -129,7 +140,7 @@ M1–M4 构成无脚本也可用的模板框架；M5 完成首轮交互主题目
 - [x] [安装并启用主题](installation.md#安装主题)即加载其声明的本地模块，主题与后台共用站点和浏览器策略。
 - [x] 复用已有后台主题预览，候选主题和设置草稿可直接查看交互；预览不切换主题、不写入草稿。
 - [x] [清单声明](themes.md#资源声明)本地样式、ES 模块、媒体和适用视图。提供只读公开配置、查询客户端及 `page:ready`、`page:leave`、`page:loaded` 事件。普通导航先可用，再增强为局部换页；组件离开时释放监听器，播放器可留在替换区域之外。
-- [x] [Paper Notes](../examples/themes/paper-notes/assets/interaction.mjs) 实现搜索弹窗、加载更多、字体与配色偏好、图片灯箱和直链音频。服务端分页与前端追加复用文章卡片结构；搜索或脚本失败时保留普通链接、正文和分页。平台歌单交给 M7。
+- [x] [Paper Notes](../examples/themes/paper-notes/assets/interaction.mjs) 实现搜索弹窗、加载更多、字体与配色偏好、图片灯箱和直链音频。服务端分页与前端追加复用文章卡片结构；搜索或脚本失败时保留普通链接、正文和分页。[M7 示例插件](plugins.md#安装与配置)读取站长提供的卡片数据，不等于内置第三方音乐平台接入。
 
 **验收**：默认启动参数即可预览和启用交互主题。用真实浏览器验证搜索、分页、局部换页、前进后退和持续播放；禁用脚本后仍能翻页及阅读正文。
 
@@ -154,12 +165,12 @@ M1–M4 构成无脚本也可用的模板框架；M5 完成首轮交互主题目
 ### M7 · 独立插件与业务服务
 
 - [x] 先以只读歌单或追番卡片验证插件协议：能力标识、输入输出、版本、必需与可选依赖、错误和超时。主题只能声明依赖，不能在扫描、预览、启用时自动安装或运行随包二进制。
-- [x] 通用能力优先内置。短时计算评估受限 Wasm；需要联网、存储或定时任务的扩展评估独立进程或容器，通过 RPC 调用。评审文件、网络、CPU、内存、并发与故障隔离后再选择运行时，不同时维护多套试验实现。
+- [x] 通用能力优先内置。插件只维护独立进程与标准输入输出 JSON-RPC；选型和资源限制见[插件运行时](plugins.md#运行时选型与限制)。
 - [x] 插件由站长单独授权和停用，配置、密钥和数据按站点与插件 ID 隔离。开放受控的数据提供器、事件订阅和独立命名空间的 API，禁止注册覆盖核心或管理路由。评论、点赞、阅读计数由站点服务维护，不写入主题包。
 
 **验收**：停用、崩溃、超时或返回无效数据时，选配组件可降级，文章和后台仍可访问；必需依赖缺失时拒绝启用并说明原因。写入失败明确报错。换主题不丢评论、统计或插件配置。
 
-**M7 验收记录**：运行时评审选择并只维护独立进程 + 标准输入输出 JSON-RPC 一种方案；文件/网络/CPU/内存/并发/故障隔离和全部限额见[独立插件](plugins.md#运行时选型与限制)，受限 Wasm 因需要额外运行库与联网/存储回传接口未采用。`TestPluginManifestValidationAndThemeDependencies` 覆盖清单字段、能力类型/版本、事件绑定、公开端点路径、主题必需/可选依赖、缺失或未授权/停用时拒绝启用并说明原因，以及扫描、预览、启用不启动插件；`TestPluginSettingsSecretsValidationAndPersistence` 覆盖配置与密钥校验、修订冲突、密钥不回显、重启后保留、停用终止进程、损坏文件明确报错不覆盖、写入失败明确报错；`TestPluginWidgetsPreviewAndNamespacedAPI` 覆盖插件小工具目录、卡片转义、预览不调用插件、命名空间接口参数与输出校验、404/503、路由隔离、不同插件和站点的配置/密钥/数据隔离、切换主题保留与移除/停用插件后的降级清理；`TestPluginEventsPersistenceAndThemeSwitch` 覆盖提交事件异步投递、重复事件去重、更新/下线事件、处理器崩溃或写入失败不影响发布与后台，以及换主题保留事件数据；`TestExamplePlaylistPluginEndToEnd` 用本地 HTTP 模拟服务和实际构建的示例插件验证只读歌单卡片、密钥请求头、默认/显式数量、事件计数与缺失配置时的 503；`TestPluginFailureInjectionIsolationAndLimits` 注入崩溃、超时、非法输出、无效协议、超大响应、错误编号、内存超限、并发请求、超大卡片列表和存储写入失败，验证选配组件隐藏、文章与后台仍返回 200、公开接口返回 503、超时终止进程并重启恢复、同插件调用串行无重叠、存储失败保留旧数据及错误在后台可见。资源限额测试同时覆盖单次调用超时、并发串行、响应/输出大小、50 条卡片上限、单值 64 KiB 与每插件 256 KiB 数据上限、内存地址空间 2 GiB、CPU 30 秒、文件 16 MiB 和打开文件数 128（Linux `RLIMIT`）；`internal/publication` 的 `TestPluginRecordsIsolationConflictAndDamage`、`TestPluginDataIsolationLimitsAndDamage` 与 `internal/pluginrpc` 的客户端测试覆盖进程回收、存储冲突/损坏/只读失败和协议边界；`tests/plugins.test.mjs`、`tests/theme-client.test.mjs` 覆盖后台授权/启用/密钥/冲突草稿与插件接口白名单。
+**M7 验收记录**：运行时评审选择并只维护独立进程 + 标准输入输出 JSON-RPC 一种方案；文件/网络/CPU/内存/并发/故障隔离和全部限额见[独立插件](plugins.md#运行时选型与限制)，受限 Wasm 因需要额外运行库与联网/存储回传接口未采用。`TestPluginManifestValidationAndThemeDependencies` 覆盖清单字段、能力类型/版本、事件绑定、公开端点路径、主题必需/可选依赖、缺失或未授权/停用时拒绝启用并说明原因，以及扫描、服务端预览、依赖检查本身不启动插件；`TestPluginSettingsSecretsValidationAndPersistence` 覆盖配置与密钥校验、修订冲突、密钥不回显、重启后保留、停用终止进程、损坏文件明确报错不覆盖、写入失败明确报错；`TestPluginWidgetsPreviewAndNamespacedAPI` 覆盖插件小工具目录、卡片转义、预览不调用插件、命名空间接口参数与输出校验、404/503、路由隔离、不同插件和站点的配置/密钥/数据隔离、切换主题保留与移除/停用插件后的降级清理；`TestPluginEventsPersistenceAndThemeSwitch` 覆盖提交事件异步投递、重复事件去重、更新/下线事件、处理器崩溃或写入失败不影响发布与后台，以及换主题保留事件数据；`TestExamplePlaylistPluginEndToEnd` 用本地 HTTP 模拟服务和实际构建的示例插件验证只读歌单卡片、密钥请求头、默认/显式数量、事件计数与缺失配置时的 503；`TestPluginFailureInjectionIsolationAndLimits` 注入崩溃、超时、非法输出、无效协议、超大响应、错误编号、内存超限、并发请求、超大卡片列表和存储写入失败，验证选配组件隐藏、文章与后台仍返回 200、公开接口返回 503、超时终止进程并重启恢复、同插件调用串行无重叠、存储失败保留旧数据及错误在后台可见。资源限额测试同时覆盖单次调用超时、并发串行、响应/输出大小、50 条卡片上限、单值 64 KiB 与每插件 256 KiB 数据上限、内存地址空间 2 GiB、CPU 30 秒、文件 16 MiB 和打开文件数 128（Linux `RLIMIT`）；`internal/publication` 的 `TestPluginRecordsIsolationConflictAndDamage`、`TestPluginDataIsolationLimitsAndDamage` 与 `internal/pluginrpc` 的客户端测试覆盖进程回收、存储冲突/损坏/只读失败和协议边界；`tests/plugins.test.mjs`、`tests/theme-client.test.mjs` 覆盖后台授权/启用/密钥/冲突草稿与插件接口白名单。
 
 ## 三、Sakura 验收清单
 
@@ -178,7 +189,7 @@ M1–M4 构成无脚本也可用的模板框架；M5 完成首轮交互主题目
 ## 四、提交与验收规则
 
 1. 每个阶段按可单独验证的功能提交。首个提交以 M1 的文本、开关和重复组贯通「声明 → 编辑 → 预览 → 保存 → 渲染」，用 [Plain Journal](../examples/themes/plain-journal/theme.json) 和 [Paper Notes](../examples/themes/paper-notes/theme.json) 验证复用。
-2. 更改配置、接口或持久化格式时同步更新调用方、[主题说明](themes.md)、示例和测试；涉及发布、启动与部署的变动同步更新[发布说明](publishing.md)和[部署说明](installation.md)。只维护当前实现，不增加兼容开关、双读双写或历史数据回填。
+2. 更改配置、接口或持久化格式时同步更新调用方、[主题说明](themes.md)、示例和测试；涉及发布、启动与部署的变动同步更新[发布说明](publishing.md)和[部署说明](installation.md)；插件能力与事件协议变动同步更新[插件说明](plugins.md)。只维护当前实现，不增加兼容开关、双读双写或历史数据回填。
 3. 重点扩展[主题生命周期测试](../internal/web/public_theme_test.go)、[页面模板测试](../internal/web/page_templates_test.go)、[归档测试](../internal/web/archive_test.go)、[公开副本测试](../internal/web/publication_test.go)及[后台主题设置测试](../tests/blog-theme-settings.test.mjs)。使用临时目录和本地 Git 夹具，验证可观察行为、存储完整性和隔离边界。
 4. 按[仓库开发约定](../AGENTS.md)在提交前运行：
 
